@@ -9,9 +9,10 @@
   const attachments = byId('blog-attach'), picker = byId('blog-file-picker');
   const dropZone = byId('blog-drop-zone'), queued = byId('blog-file-queue'), fileSummary = byId('blog-file-summary');
   const date = new Intl.DateTimeFormat('ko-KR', {dateStyle:'medium', timeStyle:'short'});
+  const count = new Intl.NumberFormat('ko-KR');
   const queuedFiles = [];
   let session = window.habangSession, activePost = null, editPost = null, next = null;
-  let requestVersion = 0, transfer = null;
+  let requestVersion = 0, transfer = null, lastViewRequest = '', openAttachments = null;
 
   function node(tag, text, className) {
     const item = document.createElement(tag);
@@ -51,8 +52,37 @@
     throw error;
   }
   function postUrl(id) { return id ? '?post=' + id : location.pathname; }
-  function metadata(post) {
-    return node('p', `${post.author} · ${date.format(post.created * 1000)}${post.updated !== post.created ? ' · 수정됨' : ''}`, 'blog-meta');
+  function publishedDate(post) {
+    const time = node('time', date.format(post.created * 1000));
+    time.dateTime = new Date(post.created * 1000).toISOString();
+    return time;
+  }
+  function viewText(views) { return '조회 ' + count.format(views ?? 0); }
+  function metadata(post, withDate = false) {
+    const info = node('p', post.author + ' · ', 'blog-meta');
+    const views = node('span', viewText(post.views));
+    views.dataset.blogViews = '';
+    info.append(views);
+    if (withDate) {
+      info.append(' · ', publishedDate(post));
+      if (post.updated !== post.created) info.append(' · 수정됨');
+    }
+    return info;
+  }
+  async function recordView(post) {
+    if (!session?.csrfToken) return;
+    const key = post.id + ':' + (session.user?.id || session.csrfToken);
+    if (lastViewRequest === key) return;
+    lastViewRequest = key;
+    try {
+      const {views} = await api('/posts/' + post.id + '/view', {method:'POST', data:{}});
+      if (activePost?.id !== post.id) return;
+      activePost.views = views;
+      const label = detail.querySelector('[data-blog-views]');
+      if (label) label.textContent = viewText(views);
+    } catch (_) {
+      if (lastViewRequest === key) lastViewRequest = '';
+    }
   }
   function fileSize(bytes) {
     const units = ['B','KB','MB','GB','TB','PB'];
@@ -101,30 +131,83 @@
     dropZone.classList.remove('is-dragover');
     addFiles(event.dataTransfer.files);
   });
+  function downloadLink(text, path, className) {
+    const link = node('a', text, className);
+    link.href = '/api/blog' + path;
+    link.addEventListener('click', event => {
+      if (!session?.user?.verified || !session.user.registrationComplete) {
+        event.preventDefault();
+        signIn();
+      }
+    });
+    return link;
+  }
+  function fileLinks(postId, files) {
+    const items = node('ul', undefined, 'blog-attachments');
+    if (!files.length) return node('p', '첨부 파일이 없습니다.', 'muted');
+    for (const file of files) {
+      const item = node('li');
+      item.append(downloadLink(file.name, '/files/' + file.id),
+        node('span', ' · ' + fileSize(file.size), 'muted'));
+      items.append(item);
+    }
+    const content = document.createDocumentFragment();
+    content.append(downloadLink('전체 다운로드 (ZIP)', '/posts/' + postId + '/files.zip', 'blog-download-all'), items);
+    return content;
+  }
+  function attachmentMenu(post) {
+    if (!post.files) return node('span', '—', 'blog-no-files');
+    const menu = node('details', undefined, 'blog-file-menu');
+    const toggle = node('summary', `↓ ${post.files}개`);
+    toggle.setAttribute('aria-label', post.title + '의 첨부 파일 ' + post.files + '개');
+    const panel = node('div', undefined, 'blog-file-panel');
+    const header = node('div', undefined, 'blog-file-panel-heading');
+    const close = button('닫기', () => { menu.open = false; toggle.focus(); }, 'text-button');
+    header.append(node('strong', '첨부 파일'), close);
+    const content = node('div');
+    panel.append(header, content);
+    menu.append(toggle, panel);
+    let loading = false, loaded = false;
+    menu.addEventListener('toggle', async () => {
+      if (!menu.open) {
+        if (openAttachments === menu) openAttachments = null;
+        return;
+      }
+      if (openAttachments && openAttachments !== menu) openAttachments.open = false;
+      openAttachments = menu;
+      if (loaded || loading) return;
+      loading = true;
+      content.replaceChildren(node('p', '파일 목록을 불러오는 중입니다…', 'muted'));
+      try {
+        const {files} = await api('/posts/' + post.id + '/files');
+        content.replaceChildren(fileLinks(post.id, files));
+        loaded = true;
+      } catch (error) {
+        content.replaceChildren(node('p', error.message, 'muted'));
+      } finally { loading = false; }
+    });
+    menu.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && menu.open) {
+        event.preventDefault();
+        menu.open = false;
+        toggle.focus();
+      }
+    });
+    return menu;
+  }
+  document.addEventListener('pointerdown', event => {
+    if (openAttachments && !openAttachments.contains(event.target)) openAttachments.open = false;
+  });
   function renderPost() {
     const post = activePost;
     if (!post) return;
     detail.replaceChildren();
     const back = node('a', '← 글 목록', 'back-link');
     back.href = postUrl(null);
-    detail.append(back, node('h2', post.title, 'blog-post-title'), metadata(post));
+    detail.append(back, node('h2', post.title, 'blog-post-title'), metadata(post, true));
     if (post.body) detail.append(node('p', post.body, 'blog-body'));
     if (post.files.length) {
-      const items = node('ul', undefined, 'blog-attachments');
-      for (const file of post.files) {
-        const li = node('li');
-        const link = node('a', file.name);
-        link.href = '/api/blog/files/' + file.id;
-        link.addEventListener('click', event => {
-          if (!session?.user?.verified || !session.user.registrationComplete) {
-            event.preventDefault();
-            signIn();
-          }
-        });
-        li.append(link, node('span', ' · ' + fileSize(file.size), 'muted'));
-        items.append(li);
-      }
-      detail.append(node('h3', '첨부 파일'), items);
+      detail.append(node('h3', '첨부 파일'), fileLinks(post.id, post.files));
     }
     if (post.mayEdit && session?.user) {
       const actions = node('div', undefined, 'button-row');
@@ -148,18 +231,25 @@
   async function loadFeed(before, version) {
     const result = await api('/posts' + (before ? '?before=' + before : ''));
     if (version !== requestVersion) return;
-    if (!before) list.replaceChildren();
+    if (!before) {
+      openAttachments = null;
+      list.replaceChildren();
+    }
     for (const post of result.posts) {
-      const card = node('article', undefined, 'panel');
-      const title = node('h2'), link = node('a', post.title);
+      const row = node('li', undefined, 'blog-row');
+      const title = node('h2'), link = node('a', post.title, 'blog-row-title');
       link.href = postUrl(post.id);
       title.append(link);
-      card.append(title, metadata(post));
-      if (post.excerpt) card.append(node('p', post.excerpt, 'blog-excerpt'));
-      if (post.files) card.append(node('p', '첨부 파일 ' + post.files + '개', 'muted'));
-      list.append(card);
+      const heading = node('div', undefined, 'blog-row-heading');
+      heading.append(title, metadata(post));
+      const files = node('div', undefined, 'blog-row-files');
+      files.append(attachmentMenu(post));
+      const when = node('div', undefined, 'blog-row-date');
+      when.append(publishedDate(post));
+      row.append(node('span', String(post.id), 'blog-row-number'), heading, files, when);
+      list.append(row);
     }
-    if (!before && !result.posts.length) list.append(node('p', '아직 등록된 글이 없습니다.', 'notice'));
+    if (!before && !result.posts.length) list.append(node('li', '아직 등록된 글이 없습니다.', 'blog-empty muted'));
     next = result.next;
     more.hidden = !next;
   }
@@ -176,6 +266,7 @@
         renderPost();
         detail.hidden = false;
         feed.hidden = true;
+        recordView(post);
       } else {
         activePost = null;
         detail.hidden = true;

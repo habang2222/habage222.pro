@@ -1,12 +1,17 @@
 """Member posts and streamed attachments stored alongside the site database."""
 import errno
+import hashlib
+import hmac
 import os
 import re
 import secrets
 import time
+import unicodedata
+from contextlib import ExitStack
 from pathlib import Path
+from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
-from flask import abort, g, jsonify, request, send_file
+from flask import Response, abort, g, jsonify, request, send_file
 
 BLOG_SCHEMA = """
 CREATE TABLE IF NOT EXISTS blog_posts (
@@ -24,11 +29,75 @@ CREATE TABLE IF NOT EXISTS blog_files (
 );
 CREATE INDEX IF NOT EXISTS blog_files_post ON blog_files(post_id);
 CREATE INDEX IF NOT EXISTS blog_files_cleanup ON blog_files(post_id, touched_at);
+CREATE TABLE IF NOT EXISTS blog_view_totals (
+ post_id INTEGER PRIMARY KEY REFERENCES blog_posts(id) ON DELETE CASCADE,
+ views INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS blog_view_marks (
+ day INTEGER NOT NULL, post_id INTEGER NOT NULL REFERENCES blog_posts(id) ON DELETE CASCADE,
+ viewer TEXT NOT NULL, PRIMARY KEY(day, post_id, viewer)
+);
+CREATE INDEX IF NOT EXISTS blog_view_marks_post ON blog_view_marks(post_id);
 """
 
 CHUNK_SIZE = 4 * 1024 * 1024
 STAGING_TTL = 24 * 60 * 60
 UPLOAD_ID = re.compile(r'[0-9a-f]{32}\Z')
+ZIP_BLOCK_SIZE = 1024 * 1024
+WINDOWS_DEVICE = re.compile(r'(?i)(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])')
+
+
+def zip_names(names):
+    """Preserve ordinary names, avoiding collisions and special paths on extraction."""
+    used = set()
+    for name in names:
+        safe = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', '_', name).strip(' .') or 'file'
+        first = safe.split('.', 1)[0].rstrip()
+        if WINDOWS_DEVICE.fullmatch(first):
+            safe = '_' + safe
+        stem, ext = os.path.splitext(safe)
+        ext = ext.encode('utf-8')[:40].decode('utf-8', 'ignore')
+        stem = stem.encode('utf-8')[:190].decode('utf-8', 'ignore').rstrip(' .') or 'file'
+        candidate = stem + ext
+        number = 2
+        while unicodedata.normalize('NFC', candidate).casefold() in used:
+            candidate = f'{stem} ({number}){ext}'
+            number += 1
+        used.add(unicodedata.normalize('NFC', candidate).casefold())
+        yield candidate
+
+
+class ZipBuffer:
+    """Unseekable sink for one piece of a streamed ZIP at a time."""
+
+    def __init__(self):
+        self.data = bytearray()
+
+    def write(self, data):
+        self.data.extend(data)
+        return len(data)
+
+    def flush(self):
+        pass
+
+    def drain(self):
+        chunk = bytes(self.data)
+        self.data.clear()
+        return chunk
+
+
+def stream_archive(entries):
+    buffer = ZipBuffer()
+    with ZipFile(buffer, 'w', compression=ZIP_STORED, allowZip64=True) as archive:
+        for name, size, source in entries:
+            info = ZipInfo(name)
+            info.file_size = size
+            with archive.open(info, 'w', force_zip64=size >= 2**31-1) as entry:
+                while data := source.read(ZIP_BLOCK_SIZE):
+                    entry.write(data)
+                    yield buffer.drain()
+            yield buffer.drain()
+    yield buffer.drain()
 
 
 def register_blog(app, db, fail, payload, require_user, require_verified_user, admins):
@@ -67,23 +136,29 @@ def register_blog(app, db, fail, payload, require_user, require_verified_user, a
     def post(post_id):
         if not 0 < post_id < 2**63:
             abort(404)
-        row = db().execute('''SELECT p.*, u.display_name AS author FROM blog_posts p
-            JOIN users u ON u.id=p.author_id WHERE p.id=?''', (post_id,)).fetchone()
+        row = db().execute('''SELECT p.*, u.display_name AS author, COALESCE(v.views,0) AS views
+            FROM blog_posts p JOIN users u ON u.id=p.author_id
+            LEFT JOIN blog_view_totals v ON v.post_id=p.id WHERE p.id=?''', (post_id,)).fetchone()
         if row is None:
             abort(404)
         return row
 
     def post_summary(row):
         return dict(id=row['id'], title=row['title'], author=row['author'],
-                    created=row['created_at'], updated=row['updated_at'])
+                    created=row['created_at'], updated=row['updated_at'], views=row['views'])
+
+    def post_files(post_id):
+        return db().execute('SELECT id,name,size FROM blog_files WHERE post_id=? ORDER BY rowid',
+                            (post_id,)).fetchall()
 
     @app.get('/api/blog/posts')
     def blog_posts():
         before = request.args.get('before', default=2**63-1, type=int)
         rows = db().execute('''SELECT p.id, p.title, p.created_at, p.updated_at,
-                substr(p.body,1,180) AS excerpt, u.display_name AS author,
+                substr(p.body,1,180) AS excerpt, u.display_name AS author, COALESCE(v.views,0) AS views,
                 (SELECT count(*) FROM blog_files f WHERE f.post_id=p.id) AS files
-            FROM blog_posts p JOIN users u ON u.id=p.author_id WHERE p.id<?
+            FROM blog_posts p JOIN users u ON u.id=p.author_id
+            LEFT JOIN blog_view_totals v ON v.post_id=p.id WHERE p.id<?
             ORDER BY p.id DESC LIMIT 21''', (max(0, min(before, 2**63-1)),)).fetchall()
         return jsonify(posts=[post_summary(row) | dict(excerpt=row['excerpt'], files=row['files'])
                               for row in rows[:20]],
@@ -92,10 +167,63 @@ def register_blog(app, db, fail, payload, require_user, require_verified_user, a
     @app.get('/api/blog/posts/<int:post_id>')
     def blog_post(post_id):
         row = post(post_id)
-        files = db().execute('SELECT id,name,size FROM blog_files WHERE post_id=? ORDER BY rowid',
-                             (row['id'],)).fetchall()
+        files = post_files(row['id'])
         return jsonify(post_summary(row) | dict(body=row['body'], revision=row['revision'],
                        mayEdit=can_edit(row['author_id']), files=[dict(item) for item in files]))
+
+    @app.post('/api/blog/posts/<int:post_id>/view')
+    def record_blog_view(post_id):
+        day = now() // 86400
+        identity = 'user:' + g.user['id'] if g.user else 'guest:' + g.token
+        viewer = hmac.new(app.config['SECRET_KEY'].encode(), f'blog-view:{day}:{identity}'.encode(),
+                          hashlib.sha256).hexdigest()
+        connection = db()
+        with connection:
+            connection.execute('BEGIN IMMEDIATE')
+            row = post(post_id)
+            added = connection.execute('INSERT OR IGNORE INTO blog_view_marks VALUES(?,?,?)',
+                                       (day, post_id, viewer)).rowcount
+            if not added:
+                return jsonify(views=row['views'])
+            connection.execute('DELETE FROM blog_view_marks WHERE day<?', (day-1,))
+            views = connection.execute('''INSERT INTO blog_view_totals VALUES(?,1)
+                ON CONFLICT(post_id) DO UPDATE SET views=views+1 RETURNING views''',
+                (post_id,)).fetchone()['views']
+        return jsonify(views=views)
+
+    @app.get('/api/blog/posts/<int:post_id>/files')
+    def blog_attachment_list(post_id):
+        row = post(post_id)
+        return jsonify(files=[dict(file) for file in post_files(row['id'])])
+
+    @app.get('/api/blog/posts/<int:post_id>/files.zip')
+    def download_blog_archive(post_id):
+        require_verified_user()
+        row = post(post_id)
+        files = post_files(row['id'])
+        if not files:
+            abort(404)
+        headers = {'Content-Disposition': f'attachment; filename="blog-{post_id}-attachments.zip"'}
+        if request.method == 'HEAD':
+            return Response(mimetype='application/zip', headers=headers)
+        opened = ExitStack()
+        entries = []
+        try:
+            names = zip_names(file['name'] for file in files)
+            for file, name in zip(files, names):
+                handle = opened.enter_context((storage / file['id']).open('rb'))
+                if os.fstat(handle.fileno()).st_size != file['size']:
+                    raise FileNotFoundError('Attachment differs from its stored size')
+                entries.append((name, file['size'], handle))
+        except FileNotFoundError:
+            opened.close()
+            return fail('첨부 파일이 변경됐습니다. 목록을 새로고침해 주세요.', 404)
+        except OSError:
+            opened.close()
+            return fail('지금은 파일을 묶을 수 없습니다. 잠시 후 다시 시도해 주세요.', 503)
+        response = Response(stream_archive(entries), mimetype='application/zip', headers=headers)
+        response.call_on_close(opened.close)
+        return response
 
     @app.post('/api/blog/uploads')
     def begin_blog_upload():

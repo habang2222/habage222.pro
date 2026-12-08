@@ -7,9 +7,9 @@
   <title>자료 블로그 | habang222</title>
   <link rel="stylesheet" href="portal.css?v=2">
   <link rel="stylesheet" href="community.css?v=7">
-  <link rel="stylesheet" href="blog.css?v=2">
+  <link rel="stylesheet" href="blog.css?v=3">
   <script src="community.js?v=9" defer></script>
-  <script src="blog.js?v=2" defer></script>
+  <script src="blog.js?v=3" defer></script>
 </head>
 <body>
   <main class="portal-shell">
@@ -44,7 +44,10 @@
     </section>
     <article id="blog-post" class="panel" hidden></article>
     <section id="blog-feed" aria-label="글 목록">
-      <div id="blog-list" class="blog-list"></div>
+      <div class="blog-list-header" aria-hidden="true">
+        <span>번호</span><span>제목</span><span>첨부</span><span>작성일</span>
+      </div>
+      <ol id="blog-list" class="blog-list"></ol>
       <button id="blog-more" class="action" type="button" hidden>글 더 보기</button>
     </section>
   </main>
