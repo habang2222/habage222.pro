@@ -1,8 +1,8 @@
-import {createVariantView} from './game-variants.js?v=1';
+import {createVariantView} from './game-variants.js?v=2';
 
 const byId = id => document.getElementById(id);
 const modeNames = {gomoku:'오목', go:'바둑', chess:'체스', janggi:'장기',
-  'color-rush':'컬러 러시', 'route-race':'길목 레이스', 'number-meld':'숫자 조합'};
+  'color-rush':'우노', 'route-race':'쿼리도', 'number-meld':'루미큐브'};
 const sizes = {gomoku:15, chess:8, janggi:9, 'color-rush':0, 'route-race':7, 'number-meld':0};
 const colorNames = {black:'흑', white:'백', w:'백', b:'흑', cho:'초', han:'한', 'jade-side':'비취', 'coral-side':'산호'};
 const chessNames = {k:'킹', q:'퀸', r:'룩', b:'비숍', n:'나이트', p:'폰'};
@@ -548,7 +548,8 @@ function renderRoom() {
   const {position} = room;
   roomPanel.hidden = false;
   byId('room-name').textContent = room.name || modeNames[room.mode];
-  byId('room-kind').textContent = modeNames[room.mode]+' · '+(room.public ? '공개 방' : '비공개 방');
+  const rulesLabel = position.variant ? ' · 사이트 2인 규칙' : '';
+  byId('room-kind').textContent = modeNames[room.mode]+rulesLabel+' · '+(room.public ? '공개 방' : '비공개 방');
   byId('room-code').textContent = room.code;
   renderStatus();
   renderPlayers();

@@ -111,7 +111,7 @@ export function createVariantView(root, play) {
       arena.append(tools);
     }
     const grid = element('div','route-grid');
-    grid.setAttribute('aria-label','길목 레이스 7×7 게임판');
+    grid.setAttribute('aria-label','쿼리도 7×7 게임판');
     const walls = new Set(state.walls.map(pair => pair.join(',')));
     function wall(cell, target, description) {
       const blocked = walls.has(barrierKey(cell,target));
