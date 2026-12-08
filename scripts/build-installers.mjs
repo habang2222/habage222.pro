@@ -21,7 +21,7 @@ const psEnd = `
 exit 0`;
 
 const extensions = [
-  { file: 'LectureAlarm-Setup.cmd', name: 'lecture-alarm', version: 'v2.2.0', zip: 'cu-lms-lecture-alarm-v2.2.0.zip', guide: 'lecture-alarm.html', native: true },
+  { file: 'LectureAlarm-Setup.cmd', name: 'lecture-alarm', version: 'v2.3.0', zip: 'cu-lms-lecture-alarm-v2.3.0.zip', guide: 'lecture-alarm.html', native: true },
   { file: 'RandomBackspace-Setup.cmd', name: 'random-backspace', version: 'f64bdb1', zip: 'random-password-backspace-f64bdb1.zip', guide: 'random-backspace.html', native: false }
 ];
 for (const app of extensions) {
@@ -113,9 +113,10 @@ fs.writeFileSync(path.join(downloads, 'MGlogWH-Setup.cmd'), hybrid(mgBody));
 const manifest = {
   description: 'Pinned packages and installer integrity checks for habang222.pro',
   sources: {
+    HBcode: '0.3.0',
     MGlogWH: '5cb573ac5402ca7580fb4c8e0a3f30576a5d38d2',
     'MGlogWH-ControlRoom': '5f67113e7f9eea9c12d3105f42ae137723ab2c3e',
-    'cu-lms-lecture-alarm': 'v2.2.0',
+    'cu-lms-lecture-alarm': 'v2.3.0',
     'random-password-backspace': 'f64bdb1393717bda9787c3060b78565f1d9f9aa1'
   },
   sha256: Object.fromEntries(fs.readdirSync(downloads).filter(f => /\.(cmd|sh|zip)$/.test(f)).sort().map(f => [f, hash(f)]))

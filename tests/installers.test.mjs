@@ -16,7 +16,7 @@ for (const [name, expected] of Object.entries(manifest.sha256)) {
   if (name.endsWith('.sh')) assert(!content.includes(13), 'Shell script must use LF');
 }
 for (const [helper, payload] of [
-  ['LectureAlarm-Setup.cmd', 'cu-lms-lecture-alarm-v2.2.0.zip'],
+  ['LectureAlarm-Setup.cmd', 'cu-lms-lecture-alarm-v2.3.0.zip'],
   ['RandomBackspace-Setup.cmd', 'random-password-backspace-f64bdb1.zip'],
   ['MGlogWH-Setup.cmd', 'install-mglogwh.sh']
 ]) {
@@ -65,7 +65,7 @@ for (const [index, [file, scenario, expected]] of scenarios.entries()) {
     assert.equal(first.status, 0, first.stdout + first.stderr);
     fs.writeFileSync(path.join(testRoot, 'calls.txt'), '');
     if (scenario === 'modified') {
-      const app = file.startsWith('Lecture') ? 'lecture-alarm/v2.2.0' : 'random-backspace/f64bdb1';
+      const app = file.startsWith('Lecture') ? 'lecture-alarm/v2.3.0' : 'random-backspace/f64bdb1';
       fs.appendFileSync(path.join(testRoot, 'localappdata/HabangTools', app, 'manifest.json'), '\nchanged');
     }
   }

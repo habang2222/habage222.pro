@@ -26,7 +26,7 @@ window.HABANG_LINKS = [
   {
     title: "싸강 완료 알림",
     url: "lecture-alarm.html",
-    description: "대구가톨릭대학교 LMS 강의가 끝나면 항상 위에 뜨는 Windows 경고창으로 알려줍니다.",
+    description: "대구가톨릭대학교 LMS 강의가 끝나면 최상단 Windows 경고창으로 알리고, 남은 미수강 강의를 찾아 이어서 재생합니다.",
     tags: ["windows", "chrome", "lms", "install"],
     download: "downloads/LectureAlarm-Setup.cmd",
     downloadLabel: "Windows 설치 도우미 받기"

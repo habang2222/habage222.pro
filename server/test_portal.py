@@ -165,7 +165,7 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(self.client.get('/api/v1/programs/lecture-alarm', headers=headers, base_url='https://test.example').status_code, 401)
         self.assertEqual(self.client.get('/api/v1/programs/lecture-alarm/download', headers=headers, base_url='https://test.example').status_code, 401)
         self.assertEqual(self.client.get('/api/keys', base_url='https://test.example').status_code, 403)
-        self.assertEqual(self.client.get('/downloads/cu-lms-lecture-alarm-v2.2.0.zip', base_url='https://test.example').status_code, 302)
+        self.assertEqual(self.client.get('/downloads/cu-lms-lecture-alarm-v2.3.0.zip', base_url='https://test.example').status_code, 302)
         self.assertEqual(self.write('/api/rentals', {'name': '테스트 서버', 'publicKey': example_key()}).status_code, 403)
         self.verify_address()
         restored = self.write('/api/auth/register', {'email': 'member@example.com', 'name': '테스트 회원',
@@ -197,7 +197,7 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(result.status_code, 200)
         self.assertTrue(result.data.startswith(b'PK'))
         from pathlib import Path
-        expected = (Path(self.config['SITE_ROOT']) / 'downloads/cu-lms-lecture-alarm-v2.2.0.zip').read_bytes()
+        expected = (Path(self.config['SITE_ROOT']) / 'downloads/cu-lms-lecture-alarm-v2.3.0.zip').read_bytes()
         self.assertEqual(hashlib.sha256(result.data).digest(), hashlib.sha256(expected).digest())
         result.close()
         wrong = self.client.get('/api/v1/programs/random-backspace/download', base_url='https://test.example', headers=headers)
@@ -218,10 +218,10 @@ class PortalTests(unittest.TestCase):
 
     def test_website_downloads_require_login_and_api_never_accepts_query_keys(self):
         anonymous = self.app.test_client()
-        response = anonymous.get('/downloads/cu-lms-lecture-alarm-v2.2.0.zip', base_url='https://test.example')
+        response = anonymous.get('/downloads/cu-lms-lecture-alarm-v2.3.0.zip', base_url='https://test.example')
         self.assertEqual(response.status_code, 302)
         self.add_member()
-        response = self.client.get('/downloads/cu-lms-lecture-alarm-v2.2.0.zip', base_url='https://test.example')
+        response = self.client.get('/downloads/cu-lms-lecture-alarm-v2.3.0.zip', base_url='https://test.example')
         self.assertEqual(response.status_code, 200)
         response.close()
         issued = self.write('/api/keys', {'name': '다운로드 키', 'program': 'lecture-alarm'}).json
