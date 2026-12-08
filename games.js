@@ -1,4 +1,4 @@
-import {createVariantView} from './game-variants.js?v=3';
+import {createVariantView} from './game-variants.js?v=4';
 
 const byId = id => document.getElementById(id);
 const modeNames = {gomoku:'오목', go:'바둑', chess:'체스', janggi:'장기',
@@ -24,12 +24,14 @@ const hints = {
 const controls = Object.fromEntries(['take-seat','watch-match','game-pass','game-score','game-resume',
   'game-resign','game-rematch'].map(id => [id,byId(id)]));
 const lobby = byId('game-lobby'), roomPanel = byId('game-room'), board = byId('game-board');
+const fullscreenButton = byId('match-fullscreen');
 const promotion = byId('chess-promotion'), resign = byId('confirm-resign');
 const banDialog = byId('confirm-ban');
 const roomCodePattern = /^[A-HJ-NP-Z2-9]{8}$/;
 let room = null, currentCode = null, watch = false, csrf = null, pending = false;
 let routeVersion = 0, selected = null, cells = [], renderedKey = '', promotionMove = null;
 let banTarget = null;
+let matchFullscreen = false;
 let socket, syncTimer, presenceTimer, presenceFlight, reconnectTimer, readyTimer;
 let online = -1, chatVersion = -1, live = false, leaving = false, chatPending = false;
 const tabId = crypto.randomUUID().replaceAll('-','');
@@ -105,6 +107,12 @@ function adopt(next) {
 function setRoom(code, asSpectator) {
   routeVersion++;
   disconnect();
+  showMatchLayout(false);
+  showViewportFullscreen(false);
+  if (matchFullscreen && document.fullscreenElement === document.documentElement) {
+    document.exitFullscreen().catch(() => {});
+  }
+  variant.clear();
   currentCode = code;
   watch = asSpectator;
   selected = null;
@@ -611,6 +619,8 @@ function renderControls() {
 function renderRoom() {
   const {position} = room;
   roomPanel.hidden = false;
+  showMatchLayout(room.ready);
+  fullscreenButton.hidden = false;
   byId('room-name').textContent = room.name || modeNames[room.mode];
   const rulesLabel = position.variant ? ' · 사이트 규칙' : '';
   byId('room-kind').textContent = modeNames[room.mode]+rulesLabel+' · '+(room.public ? '공개 방' : '비공개 방');
@@ -619,7 +629,11 @@ function renderRoom() {
   renderPlayers();
   byId('board-frame').hidden = Boolean(position.variant);
   byId('variant-play').hidden = !position.variant;
-  if (position.variant) variant.render(position, room.side, canPlay() && position.turn === room.side);
+  if (position.variant) variant.render(position, {
+    player:watch ? null : room.side, active:canPlay() && position.turn === room.side,
+    names:position.colors.map((_,side) => room.names[seatFor(side)]),
+    ready:room.ready, round:room.round, version:room.version
+  });
   else renderBoard();
   renderControls();
   byId('game-hint').textContent = hints[room.mode];
@@ -635,6 +649,50 @@ function renderRoom() {
   byId('chat-watch').hidden = !chatForm.hidden;
   for (const line of chatLog.children) line.classList.toggle('chat-own',Number(line.dataset.seat) === room.seat);
 }
+
+function showMatchLayout(immersive) {
+  const wasImmersive = document.body.classList.contains('match-active');
+  if (wasImmersive === immersive) return;
+  document.body.classList.toggle('match-active',immersive);
+  window.scrollTo({top:0,behavior:'instant'});
+}
+
+fullscreenButton.addEventListener('click',async () => {
+  if (document.fullscreenElement) {
+    await document.exitFullscreen().catch(() => {});
+    return;
+  }
+  if (document.body.classList.contains('match-viewport')) {
+    showViewportFullscreen(false);
+    return;
+  }
+  if (document.fullscreenEnabled && document.documentElement.requestFullscreen) {
+    try {
+      matchFullscreen = true;
+      await document.documentElement.requestFullscreen();
+      return;
+    } catch (_) { matchFullscreen = false; }
+  }
+  if (room) showViewportFullscreen(true);
+});
+function updateFullscreenButton() {
+  const expanded = Boolean(document.fullscreenElement) || document.body.classList.contains('match-viewport');
+  fullscreenButton.setAttribute('aria-pressed',String(expanded));
+  fullscreenButton.textContent = expanded ? '전체 화면 닫기' : '전체 화면';
+}
+function showViewportFullscreen(expanded) {
+  document.body.classList.toggle('match-viewport',expanded);
+  updateFullscreenButton();
+}
+document.addEventListener('fullscreenchange',() => {
+  if (!document.fullscreenElement) matchFullscreen = false;
+  updateFullscreenButton();
+});
+document.addEventListener('keydown',event => {
+  if (event.key === 'Escape' && document.body.classList.contains('match-viewport') && !document.querySelector('dialog[open]')) {
+    showViewportFullscreen(false);
+  }
+});
 
 function renderChat(messages) {
   const atBottom = chatLog.scrollHeight-chatLog.scrollTop-chatLog.clientHeight < 36;

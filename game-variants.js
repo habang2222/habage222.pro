@@ -34,34 +34,70 @@ function barrierKey(first, second) {
 
 export function createVariantView(root, play) {
   let tiles = new Set(), group = null, wild = null, wallMode = false;
-  let state, side, active;
+  let state, side, active, match, lastFrame, renderKey;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   function reset() {
     tiles.clear();
     group = wild = null;
     wallMode = false;
   }
+  function clear() {
+    reset();
+    lastFrame = renderKey = null;
+  }
   function handArea(arena, items) {
     if (side === null) return;
-    arena.append(element('p','variant-hand-label','내 손패'));
+    const label = state.variant === 'color-rush' ? `내 손패 · ${items.length}장` : `내 손패 · ${items.length}개`;
+    arena.append(element('p','variant-hand-label',label));
     const hand = element('div','variant-hand');
+    hand.dataset.hand = side;
     hand.append(...items);
     arena.append(hand);
   }
-  function drawButton(text = '한 장 뽑기') {
-    return button(text,() => play({play:'draw'}),!active,'variant-deck');
+  function drawButton(actionText, countText) {
+    const deck = button('',() => play({play:'draw'}),!active,'variant-deck');
+    deck.append(element('strong','',actionText),element('small','',countText));
+    return deck;
+  }
+  function opponents(arena) {
+    const other = match.names.map((name,player) => ({name,player})).filter(({name,player}) => name && player !== side);
+    if (!other.length) return;
+    const racks = element('div','opponent-racks');
+    const isColor = state.variant === 'color-rush';
+    for (const {name,player} of other) {
+      const count = state.counts[player];
+      const onTurn = match.ready && !state.result && player === state.turn;
+      const rack = element('section','opponent-rack'+(onTurn ? ' active-rack' : ''));
+      rack.dataset.hand = player;
+      const status = state.out?.includes(player) ? '기권' : onTurn ? '내는 중' : '';
+      const heading = element('div','rack-heading');
+      heading.append(element('strong','',name));
+      if (status) heading.append(element('span','rack-status',status));
+      const spread = element('div','card-rack'+(isColor ? '' : ' tile-rack'));
+      spread.setAttribute('aria-hidden','true');
+      const shown = Math.min(count,12);
+      for (let index = 0; index < shown; index++) {
+        spread.append(element('span','card-back'));
+      }
+      if (!shown) spread.append(element('span','empty-rack','—'));
+      rack.append(heading,spread,element('span','rack-count',isColor ? `${count}장` : `${count}개`));
+      racks.append(rack);
+    }
+    arena.append(racks);
   }
   function renderColor(arena) {
+    opponents(arena);
     const table = element('div','variant-table');
-    const ruling = element('div','');
-    ruling.append(token(state.top,null,false,state.color));
-    table.append(drawButton(),ruling);
+    const ruling = element('div','open-card');
+    ruling.append(token(state.top,null,false,state.color),element('span','table-caption','공개 카드'));
+    table.append(drawButton('한 장 뽑기',`${state.remaining}장`),ruling);
     arena.append(table);
     handArea(arena,state.hand.map((card,index) => token(card,() => {
       if (card[0]) play({play:'card',card:index});
       else { wild = index; draw(); }
     },!active || !state.playable.includes(index))));
     if (wild !== null && active) {
-      const tools = element('div','game-actions');
+      const tools = element('div','game-actions wild-tools');
       tools.setAttribute('aria-label','새 카드 색 선택');
       for (const [color,label] of Object.entries(colors)) {
         const swatch = button('',() => play({play:'card',card:wild,color}),false,'game-token color-swatch '+color);
@@ -73,6 +109,8 @@ export function createVariantView(root, play) {
     }
   }
   function renderNumbers(arena) {
+    opponents(arena);
+    const center = element('div','meld-center');
     const table = element('div','variant-table meld-table');
     if (!state.groups.length) table.append(element('p','game-hint','아직 내려놓은 조합이 없습니다.'));
     for (const [index, cards] of state.groups.entries()) {
@@ -81,17 +119,20 @@ export function createVariantView(root, play) {
         draw();
       },!active || !state.opened[side],'meld-group');
       node.setAttribute('aria-label',index+1+'번 조합');
+      node.dataset.choice = 'group-'+index;
       node.setAttribute('aria-pressed',String(group === index));
       node.append(...cards.map(card => token(card)));
       table.append(node);
     }
-    arena.append(table);
+    center.append(drawButton(state.remaining ? '타일 뽑기' : '한 차례 쉬기',`${state.remaining}개`),table);
+    arena.append(center);
     handArea(arena,state.hand.map((card,index) => {
       const node = token(card,() => {
         if (tiles.has(index)) tiles.delete(index);
         else tiles.add(index);
         draw();
       },!active);
+      node.dataset.choice = 'tile-'+index;
       node.setAttribute('aria-pressed',String(tiles.has(index)));
       return node;
     }));
@@ -99,8 +140,8 @@ export function createVariantView(root, play) {
     const tools = element('div','game-actions');
     const submit = button(group === null ? '새 조합 내기' : '선택한 조합에 붙이기',
       () => play({play:'meld',cards:[...tiles],group}),!active || tiles.size < (group === null ? 3 : 1),'game-button primary');
-    tools.append(submit,button(state.remaining ? '타일 뽑기' : '한 차례 쉬기',() => play({play:'draw'}),!active));
-    arena.append(tools,element('p','game-hint',`선택 ${tiles.size}개 · 남은 더미 ${state.remaining}개`));
+    tools.append(submit,element('span','game-hint',`선택 ${tiles.size}개`));
+    arena.append(tools);
   }
   function renderRace(arena) {
     const barrierCounts = state.barriers.map((count,index) => `${racers[index]} ${count}개`).join(' · ');
@@ -135,6 +176,7 @@ export function createVariantView(root, play) {
         if (column === 0 && state.pawns.length >= 4) goals.push('goal-left');
         const square = button('',() => play({play:'step',to:cell}),!active || wallMode || !state.steps.includes(cell),
           goals.join(' '));
+        square.dataset.cell = cell;
         square.setAttribute('aria-label',`${column+1}열 ${row+1}행`+(owner === -1 ? '' : ` ${racers[owner]} 말`));
         if (owner !== -1) square.append(element('span','route-pawn '+state.colors[owner],racers[owner][0]));
         grid.append(square);
@@ -150,18 +192,70 @@ export function createVariantView(root, play) {
     arena.append(grid);
   }
   function draw() {
-    const arena = element('div','variant-arena');
+    const focused = document.activeElement?.dataset.choice;
+    const arena = element('div','variant-arena '+(state.variant === 'route-race' ? 'race-arena' : 'card-arena '+state.variant));
     const view = {'color-rush':renderColor,'number-meld':renderNumbers,'route-race':renderRace}[state.variant];
     view(arena);
     root.replaceChildren(arena);
+    if (focused) root.querySelector(`[data-choice="${focused}"]`)?.focus({preventScroll:true});
+  }
+  function animateFrom(piece, source, delay = 0, rotation = -12) {
+    if (!piece || !source || typeof piece.animate !== 'function') return;
+    const from = source.getBoundingClientRect(), to = piece.getBoundingClientRect();
+    if (!from.width || !to.width) return;
+    const x = from.left+from.width/2-to.left-to.width/2;
+    const y = from.top+from.height/2-to.top-to.height/2;
+    piece.animate([
+      {transform:`translate(${x}px,${y}px) rotate(${rotation}deg) scale(.64)`, opacity:.3},
+      {transform:'translate(0,0) rotate(0) scale(1)'}
+    ],{duration:290,delay,easing:'cubic-bezier(.2,.72,.26,1)',fill:'backwards'});
+  }
+  function playMotion(previous) {
+    if (!match.ready || reducedMotion.matches) return;
+    const before = previous?.round === match.round && previous.ready ? previous.position : null;
+    if (state.variant === 'route-race') {
+      if (!before) return;
+      for (const [player,cell] of state.pawns.entries()) {
+        const oldCell = before.pawns[player];
+        if (cell !== oldCell) {
+          animateFrom(root.querySelector(`[data-cell="${cell}"] .route-pawn`),
+            root.querySelector(`[data-cell="${oldCell}"]`),0,0);
+        }
+      }
+      return;
+    }
+    const deck = root.querySelector('.variant-deck');
+    for (const [player,count] of state.counts.entries()) {
+      const hand = root.querySelector(`[data-hand="${player}"]`);
+      if (!hand) continue;
+      const difference = count-(before?.counts[player] ?? 0);
+      if (difference > 0) {
+        const arriving = [...hand.querySelectorAll('.game-token,.card-back')].slice(-Math.min(difference,7));
+        arriving.forEach((piece,index) => animateFrom(piece,deck,index*28));
+      }
+      if (difference < 0 && before) {
+        if (state.variant === 'color-rush') animateFrom(root.querySelector('.open-card .game-token'),hand);
+        else {
+          const changed = state.groups.findIndex((tiles,index) => JSON.stringify(tiles) !== JSON.stringify(before.groups[index]));
+          if (changed !== -1) animateFrom(root.querySelector(`[data-choice="group-${changed}"]`),hand);
+        }
+      }
+    }
   }
   return {
-    reset,
-    render(position, player, canMove) {
+    reset, clear,
+    render(position, context) {
+      const key = `${context.round}/${context.version}/${context.player}/${context.active}`;
+      if (key === renderKey) return;
+      const previous = lastFrame;
       state = position;
-      side = player;
-      active = canMove;
+      match = context;
+      side = context.player;
+      active = context.active;
+      renderKey = key;
+      lastFrame = {round:context.round,ready:context.ready,position};
       draw();
+      playMotion(previous);
     }
   };
 }

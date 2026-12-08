@@ -7,9 +7,9 @@
   <title>온라인 보드게임 | habang222</title>
   <link rel="stylesheet" href="portal.css?v=2">
   <link rel="stylesheet" href="community.css?v=7">
-  <link rel="stylesheet" href="games.css?v=4">
+  <link rel="stylesheet" href="games.css?v=6">
   <script src="community.js?v=9" defer></script>
-  <script src="games.js?v=6" type="module"></script>
+  <script src="games.js?v=8" type="module"></script>
 </head>
 <body class="games-page">
   <main class="portal-shell games-shell">
@@ -59,7 +59,11 @@
       <div class="room-bar">
         <button id="leave-room" type="button" class="game-button">← 대국 로비</button>
         <div class="room-heading"><h2 id="room-name"></h2><p id="room-kind"></p></div>
-        <div class="room-invite"><code id="room-code"></code><button id="copy-room" type="button" class="game-button">초대 링크 복사</button></div>
+        <div class="room-invite">
+          <code id="room-code"></code>
+          <button id="copy-room" type="button" class="game-button">초대 링크 복사</button>
+          <button id="match-fullscreen" type="button" class="game-button" hidden aria-pressed="false">전체 화면</button>
+        </div>
       </div>
       <p id="room-connection" class="game-connection" role="status" hidden></p>
       <div class="match-layout">
