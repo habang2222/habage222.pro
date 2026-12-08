@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 const site = process.argv[2];
 const {Gomoku, Go, Janggi} = await import(pathToFileURL(join(site, 'board-rules.js')));
 const {Chess} = await import(pathToFileURL(join(site, 'chess-rules-1-4-0.js')));
-const {mode, size, history, action, side} = JSON.parse(readFileSync(0, 'utf8'));
+const {mode, size, history, action, side, snapshot} = JSON.parse(readFileSync(0, 'utf8'));
 const chess = mode === 'chess';
 const go = mode === 'go';
 const game = {gomoku:() => new Gomoku(), go:() => new Go(size), chess:() => new Chess(), janggi:() => new Janggi()}[mode]();
@@ -15,8 +15,14 @@ const at = (x,y) => String.fromCharCode(97 + x) + (8-y);
 const coords = square => ({x:square.charCodeAt(0)-97,y:8-Number(square[1])});
 const width = chess ? 8 : game.board[0].length, height = chess ? 8 : game.board.length;
 const valid = (x,y) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && x < width && y >= 0 && y < height;
-const recent = [];
+let moveCount = 0, recent = [];
 let last = null;
+
+function remember(event) {
+  moveCount++;
+  recent.push(event);
+  if (recent.length > 20) recent.shift();
+}
 
 function outcome() {
   if (chess && game.isCheckmate()) return {winner:1-turn(), reason:'checkmate'};
@@ -40,14 +46,14 @@ function apply(move, actor) {
   if (actor !== turn()) return false;
   if (kind === 'pass' && (go || mode === 'janggi')) {
     if (game.pass() === false) return false;
-    recent.push({side:actor, pass:true});
+    remember({side:actor, pass:true});
     return true;
   }
   if (kind !== 'move' || !valid(x,y)) return false;
   if (mode === 'gomoku' || go) {
     if (!game.place(x,y)) return false;
     last = {x,y};
-    recent.push({side:actor, x, y});
+    remember({side:actor, x, y});
     return true;
   }
   if (!valid(toX,toY)) return false;
@@ -58,12 +64,23 @@ function apply(move, actor) {
     catch (_) { return false; }
   } else if (!game.move(x,y,toX,toY)) return false;
   last = {x:toX,y:toY,fromX:x,fromY:y};
-  recent.push({side:actor,x:toX,y:toY,fromX:x,fromY:y});
+  remember({side:actor,x:toX,y:toY,fromX:x,fromY:y});
   return true;
 }
 
-for (const move of history) {
-  if (!apply(move,move.side)) throw new Error('Invalid stored board move');
+if (go && snapshot) {
+  Object.assign(game, {
+    board: snapshot.board, turn: snapshot.colors[snapshot.turn], captures: snapshot.captures,
+    passes: snapshot._goPasses, keys: new Set(snapshot._goKeys), dead: new Set(snapshot.dead),
+    scoring: snapshot.scoring
+  });
+  last = snapshot.last;
+  moveCount = snapshot.moveCount;
+  recent = snapshot.recent || [];
+} else {
+  for (const move of history) {
+    if (!apply(move,move.side)) throw new Error('Invalid stored board move');
+  }
 }
 if (action && !apply(action,side)) {
   process.stdout.write(JSON.stringify({invalid:true}));
@@ -89,6 +106,6 @@ if (action && !apply(action,side)) {
     winLine:game.winLine, checked:chess ? game.inCheck() : game.checked,
     scoring:Boolean(go && game.scoring), captures:game.captures,
     dead:go ? [...game.dead] : [], estimate:go && game.scoring ? game.estimate() : null,
-    moveCount:recent.length, recent:recent.slice(-20)
+    moveCount, recent, ...(go && {_goKeys:[...game.keys], _goPasses:game.passes})
   }));
 }

@@ -7,15 +7,15 @@
   <title>온라인 보드게임 | habang222</title>
   <link rel="stylesheet" href="portal.css?v=2">
   <link rel="stylesheet" href="community.css?v=7">
-  <link rel="stylesheet" href="games.css?v=2">
+  <link rel="stylesheet" href="games.css?v=3">
   <script src="community.js?v=9" defer></script>
-  <script src="games.js?v=2" type="module"></script>
+  <script src="games.js?v=3" type="module"></script>
 </head>
 <body class="games-page">
   <main class="portal-shell games-shell">
     <header class="games-title">
       <div><a href="./" class="game-back">← 홈</a><h1>온라인 보드게임</h1></div>
-      <p>오목 · 바둑 · 체스 · 장기</p>
+      <p>친구와 대전하거나 공개 방에 참가하세요.</p>
     </header>
     <p id="game-message" class="game-message" role="status" hidden></p>
     <section id="game-lobby" class="game-lobby" aria-label="대국 로비">
@@ -28,7 +28,11 @@
             <label><input type="radio" name="mode" value="go"><span>◉ 바둑</span></label>
             <label><input type="radio" name="mode" value="chess"><span>♞ 체스</span></label>
             <label><input type="radio" name="mode" value="janggi"><span>車 장기</span></label>
+            <label><input type="radio" name="mode" value="color-rush"><span>◆ 컬러 러시</span></label>
+            <label><input type="radio" name="mode" value="route-race"><span>▥ 길목 레이스</span></label>
+            <label><input type="radio" name="mode" value="number-meld"><span>▦ 숫자 조합</span></label>
           </fieldset>
+          <label>방 이름<input name="name" maxlength="40" placeholder="예: 퇴근 후 한 판"></label>
           <label id="game-size" hidden>바둑판 크기
             <select name="size"><option value="19">19 × 19</option><option value="13">13 × 13</option><option value="9">9 × 9</option></select>
           </label>
@@ -51,7 +55,7 @@
     <section id="game-room" hidden aria-label="대국 화면">
       <div class="room-bar">
         <button id="leave-room" type="button" class="game-button">← 대국 로비</button>
-        <p id="room-kind"></p>
+        <div class="room-heading"><h2 id="room-name"></h2><p id="room-kind"></p></div>
         <div class="room-invite"><code id="room-code"></code><button id="copy-room" type="button" class="game-button">초대 링크 복사</button></div>
       </div>
       <p id="room-connection" class="game-connection" role="status" hidden></p>
@@ -65,6 +69,7 @@
             <div id="game-board" class="game-board" aria-label="게임판"></div>
             <canvas id="win-line" aria-hidden="true" hidden></canvas>
           </div>
+          <div id="variant-play" hidden></div>
           <div class="game-actions">
             <button type="button" class="game-button primary" id="take-seat" hidden>대국 참가</button>
             <button type="button" class="game-button" id="watch-match" hidden>관전하기</button>
@@ -79,7 +84,18 @@
         <aside class="match-sidebar">
           <section class="game-card"><h2>대국자</h2><div class="game-players" id="game-players"></div><p class="game-hint" id="match-history"></p></section>
           <section class="game-card" id="score-card" hidden><h2>바둑 계가</h2><p class="estimated-score" id="estimated-score"></p><p class="game-hint" id="score-votes"></p></section>
-          <section class="game-card"><h2>수순</h2><ol id="game-moves" class="game-moves"></ol><p id="no-moves" class="game-hint">첫 수를 기다리고 있습니다.</p></section>
+          <section class="game-card chat-card">
+            <h2>실시간 채팅</h2>
+            <div id="game-chat" class="game-chat" role="log" aria-label="방 채팅" tabindex="0">
+              <p class="game-hint">아직 메시지가 없습니다.</p>
+            </div>
+            <form id="chat-form" class="game-form chat-form">
+              <input id="chat-input" name="body" aria-label="채팅 메시지" required maxlength="240" placeholder="메시지 입력" autocomplete="off">
+              <button class="game-button primary" type="submit">보내기</button>
+            </form>
+            <p id="chat-watch" class="game-hint" hidden>관전 중에는 채팅을 읽을 수 있습니다.</p>
+            <p id="chat-error" class="game-hint" role="status" hidden></p>
+          </section>
         </aside>
       </div>
     </section>

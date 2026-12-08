@@ -1,24 +1,36 @@
+import {createVariantView} from './game-variants.js?v=1';
+
 const byId = id => document.getElementById(id);
-const modeNames = {gomoku:'오목', go:'바둑', chess:'체스', janggi:'장기'};
-const sizes = {gomoku:15, chess:8, janggi:9};
-const colorNames = {black:'흑', white:'백', w:'백', b:'흑', cho:'초', han:'한'};
+const modeNames = {gomoku:'오목', go:'바둑', chess:'체스', janggi:'장기',
+  'color-rush':'컬러 러시', 'route-race':'길목 레이스', 'number-meld':'숫자 조합'};
+const sizes = {gomoku:15, chess:8, janggi:9, 'color-rush':0, 'route-race':7, 'number-meld':0};
+const colorNames = {black:'흑', white:'백', w:'백', b:'흑', cho:'초', han:'한', 'jade-side':'비취', 'coral-side':'산호'};
 const chessNames = {k:'킹', q:'퀸', r:'룩', b:'비숍', n:'나이트', p:'폰'};
 const chessSymbols = {k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟'};
 const janggiNames = {king:'장', guard:'사', chariot:'차', cannon:'포', horse:'마', elephant:'상', pawn:'졸'};
-const reasons = {checkmate:'체크메이트', mate:'외통', five:'오목', score:'계가', resign:'기권', draw:'무승부', limit:'최대 수순 도달'};
+const reasons = {checkmate:'체크메이트', mate:'외통', five:'오목', score:'계가', resign:'기권', draw:'무승부',
+  limit:'최대 수순 도달', goal:'결승선 도착', empty:'손패 모두 사용', tiles:'남은 점수 비교'};
 const hints = {
   gomoku:'가로·세로·대각선으로 돌을 다섯 개 이상 이으면 승리합니다.',
   go:'두 번 연속으로 쉬면 계가를 시작합니다. 살아 있는 돌과 집을 더하고 백에 덤 6.5점을 줍니다.',
   chess:'말을 고르면 이동할 수 있는 칸이 표시됩니다.',
-  janggi:'초가 먼저 둡니다. 기본 이동·장군·외통을 적용합니다. 연속 두 번 쉬면 무승부입니다.'
+  janggi:'초가 먼저 둡니다. 기본 이동·장군·외통을 적용합니다. 연속 두 번 쉬면 무승부입니다.',
+  'color-rush':'색이나 숫자가 같은 카드를 내세요. 별 카드는 새 색을 고르고, +2는 상대가 두 장을 뽑습니다. 먼저 손패를 비우면 승리합니다.',
+  'route-race':'말을 옆 칸으로 움직이거나 칸 사이에 장벽을 놓으세요. 양쪽의 도착 경로를 남겨야 합니다. 반대편 줄에 먼저 도착하면 승리합니다.',
+  'number-meld':'같은 숫자에 서로 다른 색, 또는 같은 색에 연속된 숫자 3개 이상을 내세요. 첫 조합은 24점 이상입니다. 이후 기존 조합에 타일도 붙일 수 있습니다.'
 };
 const controls = Object.fromEntries(['take-seat','watch-match','game-pass','game-score','game-resume',
   'game-resign','game-rematch'].map(id => [id,byId(id)]));
 const lobby = byId('game-lobby'), roomPanel = byId('game-room'), board = byId('game-board');
 const promotion = byId('chess-promotion'), resign = byId('confirm-resign');
 const roomCodePattern = /^[A-HJ-NP-Z2-9]{8}$/;
-let room = null, currentCode = null, watch = false, csrf = null, pending = false, polling = false;
+let room = null, currentCode = null, watch = false, csrf = null, pending = false;
 let routeVersion = 0, selected = null, cells = [], renderedKey = '', promotionMove = null;
+let socket, syncTimer, presenceTimer, presenceFlight, reconnectTimer, readyTimer;
+let online = -1, chatVersion = -1, live = false, leaving = false, chatPending = false;
+const tabId = crypto.randomUUID().replaceAll('-','');
+const chatLog = byId('game-chat'), chatForm = byId('chat-form'), chatInput = byId('chat-input');
+const variant = createVariantView(byId('variant-play'), data => action('variant',data));
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -79,6 +91,7 @@ function adopt(next) {
   if (!room || next.version !== room.version) {
     const newRound = room && room.round !== next.round;
     selected = null;
+    variant.reset();
     if (promotion.open) { promotionMove = null; promotion.close(); }
     if (newRound) message('');
   }
@@ -87,10 +100,16 @@ function adopt(next) {
 }
 function setRoom(code, asSpectator) {
   routeVersion++;
+  disconnect();
   currentCode = code;
   watch = asSpectator;
   selected = null;
   room = null;
+  online = chatVersion = -1;
+  chatLog.replaceChildren(element('p','game-hint','아직 메시지가 없습니다.'));
+  chatInput.value = '';
+  chatError('');
+  connection('');
   lobby.hidden = Boolean(code);
   roomPanel.hidden = true;
   message('');
@@ -106,6 +125,7 @@ async function openRoom(code, asSpectator = false, join = false, changeUrl = tru
     if (changeUrl) route(code,asSpectator);
     adopt(next);
     if (join && next.seat === null && !next.ready) await takeSeat();
+    if (version === routeVersion) connect();
   } catch (error) {
     if (version !== routeVersion) return;
     setRoom(null,false);
@@ -125,8 +145,9 @@ async function loadLobby() {
     for (const item of data.rooms) {
       const row = element('article','lobby-room');
       const info = element('div','lobby-room-info');
-      info.append(element('strong','',modeNames[item.mode]+(item.mode === 'go' ? ` ${item.size}줄` : '')),
-        element('p','game-hint',`${item.host} · ${item.finished ? '대국 종료' : item.ready ? '대국 중' : '상대 대기 중'}`));
+      const modeLabel = modeNames[item.mode]+(item.mode === 'go' ? ` ${item.size}줄` : '');
+      info.append(element('strong','',item.name || modeLabel),
+        element('p','game-hint',`${modeLabel} · ${item.host} · ${item.finished ? '대국 종료' : item.ready ? '대국 중' : '상대 대기 중'}`));
       const actions = element('div','game-actions');
       if (!item.ready) actions.append(button('참가',() => openRoom(item.code,false,true)));
       actions.append(button('관전',() => openRoom(item.code,true)));
@@ -140,32 +161,48 @@ async function loadLobby() {
 async function enterFromUrl() {
   const params = new URLSearchParams(location.search);
   const code = params.get('room');
+  if (currentCode && code?.toUpperCase() !== currentCode) await leaveRoom();
   await api('/api/games/lobby').catch(() => null);
   if (code && roomCodePattern.test(code.toUpperCase())) await openRoom(code,params.get('watch') === '1',false,false);
   else { setRoom(null,false); await loadLobby(); }
 }
 window.addEventListener('popstate',enterFromUrl);
 byId('lobby-refresh').addEventListener('click',loadLobby);
-byId('leave-room').addEventListener('click', () => {
+async function leaveRoom() {
+  if (leaving) return;
+  const previous = room;
+  leaving = true;
+  const inFlight = presenceFlight;
   setRoom(null,false);
+  if (previous?.seat != null) {
+    await inFlight?.catch(() => null);
+    try { await post('/rooms/'+previous.code+'/presence',{tab:tabId,leave:true}); }
+    catch (error) { if (error.status !== 404) message('연결이 끊겨 잠시 뒤 방에서 나갑니다.'); }
+  }
+  leaving = false;
+}
+byId('leave-room').addEventListener('click', async () => {
   route(null);
-  loadLobby();
+  await leaveRoom();
+  await loadLobby();
 });
 byId('room-create').addEventListener('change',event => {
   if (event.target.name === 'mode') byId('game-size').hidden = event.target.value !== 'go';
 });
 byId('room-create').addEventListener('submit',async event => {
   event.preventDefault();
-  if (pending) return;
+  if (pending || leaving) return;
   const form = event.currentTarget, data = new FormData(form);
   const mode = data.get('mode'), submit = form.querySelector('button');
   pending = true; submit.disabled = true;
   try {
     await api('/api/games/lobby');
-    const result = await post('/rooms',{mode,size:sizes[mode] || Number(data.get('size')),public:data.get('visibility') === 'public'});
+    const result = await post('/rooms',{mode,size:sizes[mode] ?? Number(data.get('size')),
+      public:data.get('visibility') === 'public',name:data.get('name'),tab:tabId});
     setRoom(result.code,false);
     route(result.code);
     adopt(result);
+    connect();
   } catch (error) { message(error.message); }
   finally { pending = false; submit.disabled = false; }
 });
@@ -185,11 +222,12 @@ async function takeSeat() {
   const version = routeVersion;
   pending = true;
   try {
-    const next = await post('/rooms/'+room.code+'/join',{});
+    const next = await post('/rooms/'+room.code+'/join',{tab:tabId});
     if (version !== routeVersion) return;
     watch = false;
     route(room.code,false,true);
     adopt(next);
+    heartbeat();
     message('');
   } catch (error) {
     if (version === routeVersion) message(error.message);
@@ -208,25 +246,96 @@ byId('copy-room').addEventListener('click',async () => {
   try { await navigator.clipboard.writeText(link.href); message('초대 링크를 복사했습니다.'); }
   catch (_) { message('초대 코드 '+room.code+'를 상대에게 보내 주세요.'); }
 });
-async function pollRoom() {
-  if (!room || polling || pending) return;
-  polling = true;
-  const version = routeVersion;
-  try {
-    const next = await api('/api/games/rooms/'+room.code+'?since='+room.version);
-    if (version === routeVersion) { connection(''); adopt(next); }
-  } catch (error) {
-    if (version === routeVersion) connection(error.status === 404 ? '방의 보관 기간이 끝났습니다.' : '연결이 끊겼습니다. 다시 연결 중입니다…');
-  } finally { polling = false; }
+function roomClosed() {
+  setRoom(null,false);
+  route(null,false,true);
+  message('참가자가 모두 나가 방이 닫혔습니다.');
+  loadLobby();
 }
-let lobbyTick = 0;
-setInterval(() => {
-  if (document.hidden) return;
-  if (currentCode) pollRoom();
-  else if (++lobbyTick % 6 === 0) loadLobby();
-},1400);
+function receive(update) {
+  if (!update) return;
+  if (update.closed) { roomClosed(); return; }
+  const changedOnline = online !== update.online;
+  online = update.online;
+  if (update.room) adopt(update.room);
+  else if (room && changedOnline) renderPlayers();
+  if (update.chat && update.chatVersion > chatVersion) {
+    chatVersion = update.chatVersion;
+    renderChat(update.chat);
+  }
+}
+function disconnect() {
+  window.clearTimeout(syncTimer);
+  window.clearTimeout(readyTimer);
+  window.clearTimeout(reconnectTimer);
+  window.clearInterval(presenceTimer);
+  if (socket) { socket.close(); socket = null; }
+  live = false;
+}
+async function pollRoom(version) {
+  if (version !== routeVersion || live || !room) return;
+  let delay = !document.hidden && room.ready ? 450 : 1000;
+  try {
+    const update = await api('/api/games/rooms/'+room.code+
+      `/sync?since=${room.version}&chat=${chatVersion}&online=${online}`,{signal:AbortSignal.timeout(5000)});
+    if (version !== routeVersion || live) return;
+    connection('');
+    receive(update);
+  } catch (error) {
+    if (version !== routeVersion || live) return;
+    if (error.status === 404) { roomClosed(); return; }
+    connection('연결이 끊겼습니다. 다시 연결 중입니다…');
+    delay = 1800;
+  }
+  if (version === routeVersion && !live) syncTimer = window.setTimeout(() => pollRoom(version),delay);
+}
+function openStream(version) {
+  if (version !== routeVersion || !room || socket) return;
+  const url = new URL('/api/games/rooms/'+room.code+'/live',location.href);
+  url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  let stream;
+  try { stream = new WebSocket(url); }
+  catch (_) { return; }
+  socket = stream;
+  readyTimer = window.setTimeout(() => stream.close(),4500);
+  stream.addEventListener('message',event => {
+    if (version !== routeVersion || socket !== stream) return;
+    if (!live) {
+      live = true;
+      window.clearTimeout(syncTimer);
+      window.clearTimeout(readyTimer);
+      connection('');
+    }
+    receive(JSON.parse(event.data));
+  });
+  stream.addEventListener('close',() => {
+    if (version !== routeVersion || socket !== stream) return;
+    socket = null;
+    const wasLive = live;
+    live = false;
+    window.clearTimeout(readyTimer);
+    if (wasLive) pollRoom(version);
+    reconnectTimer = window.setTimeout(() => openStream(version),8000);
+  });
+}
+function heartbeat() {
+  if (!room || room.seat === null || presenceFlight) return;
+  const version = routeVersion;
+  const flight = post('/rooms/'+room.code+'/presence',{tab:tabId})
+    .catch(error => { if (version === routeVersion && error.status === 404) roomClosed(); })
+    .finally(() => { if (presenceFlight === flight) presenceFlight = null; });
+  presenceFlight = flight;
+}
+function connect() {
+  const version = routeVersion;
+  heartbeat();
+  presenceTimer = window.setInterval(heartbeat,12000);
+  openStream(version);
+  syncTimer = window.setTimeout(() => pollRoom(version),550);
+}
+setInterval(() => { if (!document.hidden && !currentCode && !leaving) loadLobby(); },4500);
 document.addEventListener('visibilitychange',() => {
-  if (!document.hidden && currentCode) pollRoom();
+  if (!document.hidden && currentCode) heartbeat();
 });
 
 async function action(kind, values = {}) {
@@ -240,7 +349,6 @@ async function action(kind, values = {}) {
     if (version === routeVersion) message(error.message);
   } finally {
     pending = false;
-    if (version === routeVersion) pollRoom();
   }
 }
 controls['game-pass'].addEventListener('click',() => action('pass'));
@@ -393,7 +501,10 @@ function renderPlayers() {
     card.classList.toggle('on-turn',room.ready && !position.result && !position.scoring && side===position.turn);
     const color = element('span','player-color',colorNames[position.colors[side]]);
     const player = element('strong','',playerName(side)+(room.seat===seat ? ' (나)' : ''));
-    const total = element('span','game-hint',`${room.totals[seat]}승 ${room.totals[1-seat]}패`);
+    const disconnected = online !== -1 && room.names[seat] && !(online & (1<<seat));
+    const extra = position.counts ? ` · 손패 ${position.counts[side]}개` : '';
+    const total = element('span','game-hint',`${room.totals[seat]}승 ${room.totals[1-seat]}패` +
+      extra + (disconnected ? ' · 자리 비움' : ''));
     card.append(color,player,total);
     container.append(card);
   }
@@ -436,11 +547,15 @@ function renderControls() {
 function renderRoom() {
   const {position} = room;
   roomPanel.hidden = false;
+  byId('room-name').textContent = room.name || modeNames[room.mode];
   byId('room-kind').textContent = modeNames[room.mode]+' · '+(room.public ? '공개 방' : '비공개 방');
   byId('room-code').textContent = room.code;
   renderStatus();
   renderPlayers();
-  renderBoard();
+  byId('board-frame').hidden = Boolean(position.variant);
+  byId('variant-play').hidden = !position.variant;
+  if (position.variant) variant.render(position, room.side, canPlay() && position.turn === room.side);
+  else renderBoard();
   renderControls();
   byId('game-hint').textContent = hints[room.mode];
   byId('score-card').hidden = !position.estimate;
@@ -451,14 +566,55 @@ function renderRoom() {
     byId('score-votes').textContent = position.result?.reason === 'score' ? '계가 확정'
       : `동의 ${approvals}/2 · 죽은 돌 표시를 바꾸면 동의를 다시 받습니다.`;
   }
-  const list = byId('game-moves');
-  list.start = Math.max(1,position.moveCount-position.recent.length+1);
-  list.replaceChildren(...position.recent.map(move => {
-    const label = move.pass ? '한 수 쉬기' : move.fromX===undefined ? notation(move.x,move.y)
-      : notation(move.fromX,move.fromY)+' → '+notation(move.x,move.y);
-    return element('li','',colorNames[position.colors[move.side]]+' · '+label);
-  }));
-  byId('no-moves').hidden = Boolean(position.recent.length);
-  list.scrollTop = list.scrollHeight;
+  chatForm.hidden = room.seat === null || watch;
+  byId('chat-watch').hidden = !chatForm.hidden;
+  for (const line of chatLog.children) line.classList.toggle('chat-own',Number(line.dataset.seat) === room.seat);
 }
+
+function renderChat(messages) {
+  const atBottom = chatLog.scrollHeight-chatLog.scrollTop-chatLog.clientHeight < 36;
+  const existing = new Set(Array.from(chatLog.children, row => row.dataset.id));
+  const included = new Set(messages.map(item => String(item.id)));
+  for (const child of Array.from(chatLog.children)) {
+    if (!included.has(child.dataset.id)) child.remove();
+  }
+  for (const item of messages) {
+    if (existing.has(String(item.id))) continue;
+    const line = element('article',room.seat === item.seat ? 'chat-line chat-own' : 'chat-line');
+    line.dataset.id = item.id;
+    line.dataset.seat = item.seat;
+    const header = element('header');
+    const date = new Date(item.sent*1000);
+    const time = element('time','',date.toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}));
+    time.dateTime = date.toISOString();
+    header.append(element('strong','',item.name),time);
+    line.append(header,element('p','',item.body));
+    chatLog.append(line);
+  }
+  if (!messages.length) chatLog.append(element('p','game-hint','아직 메시지가 없습니다.'));
+  if (atBottom || messages.at(-1)?.seat === room.seat) chatLog.scrollTop = chatLog.scrollHeight;
+}
+function chatError(text) {
+  const error = byId('chat-error');
+  error.textContent = text;
+  error.hidden = !text;
+}
+chatForm.addEventListener('submit',async event => {
+  event.preventDefault();
+  if (!room || watch || room.seat === null || chatPending || !chatInput.value.trim()) return;
+  const version = routeVersion, body = chatInput.value;
+  chatPending = true;
+  const send = chatForm.querySelector('button');
+  send.disabled = true;
+  chatError('');
+  try {
+    await post('/rooms/'+room.code+'/chat',{body});
+    if (version === routeVersion && chatInput.value === body) chatInput.value = '';
+  } catch (error) {
+    if (version === routeVersion) chatError(error.message);
+  } finally {
+    chatPending = false;
+    send.disabled = false;
+  }
+});
 enterFromUrl();
