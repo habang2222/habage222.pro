@@ -11,7 +11,7 @@ from pathlib import Path
 
 from flask import abort, g, jsonify, request
 from flask_sock import Sock
-from werkzeug.exceptions import NotFound
+from werkzeug.exceptions import Forbidden, NotFound
 
 import room_variants
 
@@ -45,6 +45,32 @@ CREATE TABLE IF NOT EXISTS game_chat (
  seat INTEGER NOT NULL, name TEXT NOT NULL, body TEXT NOT NULL, sent INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS game_chat_room ON game_chat(code,id DESC);
+CREATE TABLE IF NOT EXISTS game_room_capacity (
+ code TEXT PRIMARY KEY REFERENCES game_rooms(code) ON DELETE CASCADE,
+ capacity INTEGER NOT NULL CHECK(capacity BETWEEN 2 AND 4)
+);
+CREATE TABLE IF NOT EXISTS game_extra_players (
+ code TEXT NOT NULL REFERENCES game_rooms(code) ON DELETE CASCADE,
+ seat INTEGER NOT NULL CHECK(seat IN (2,3)), identity TEXT NOT NULL, name TEXT NOT NULL,
+ PRIMARY KEY(code,seat), UNIQUE(code,identity)
+);
+CREATE VIEW IF NOT EXISTS game_room_players AS
+ SELECT code,0 AS seat,host AS identity,host_name AS name FROM game_rooms
+ UNION ALL SELECT code,1,guest,guest_name FROM game_rooms WHERE guest IS NOT NULL
+ UNION ALL SELECT code,seat,identity,name FROM game_extra_players;
+CREATE TABLE IF NOT EXISTS game_player_accounts (
+ code TEXT NOT NULL REFERENCES game_rooms(code) ON DELETE CASCADE,
+ seat INTEGER NOT NULL, account TEXT NOT NULL, PRIMARY KEY(code,seat)
+);
+CREATE TABLE IF NOT EXISTS game_room_bans (
+ code TEXT NOT NULL REFERENCES game_rooms(code) ON DELETE CASCADE,
+ identity TEXT NOT NULL, account TEXT, PRIMARY KEY(code,identity)
+);
+CREATE TABLE IF NOT EXISTS game_result_rosters (
+ code TEXT NOT NULL, round_no INTEGER NOT NULL, identities TEXT NOT NULL,
+ PRIMARY KEY(code,round_no),
+ FOREIGN KEY(code,round_no) REFERENCES game_results(code,round_no) ON DELETE CASCADE
+);
 """
 
 CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -55,9 +81,10 @@ PRESENCE_TTL = 60
 MAX_HISTORY = 1500
 MODES = {'gomoku': (15,), 'go': (9, 13, 19), 'chess': (8,), 'janggi': (9,)}
 MODES.update({mode:(size,) for mode, size in room_variants.VARIANTS.items()})
+MAX_PLAYERS = {'gomoku':3, **dict.fromkeys(room_variants.VARIANTS,4)}
 
 
-def evaluate(app, mode, size, history, action=None, side=None, position=None):
+def evaluate(app, mode, size, history, action=None, side=None, position=None, capacity=2):
     """Run the shared rules with fixed paths and structured data on stdin."""
     directory = Path(__file__).resolve().parent
     bundled_node = directory / 'runtime' / 'node'
@@ -66,7 +93,7 @@ def evaluate(app, mode, size, history, action=None, side=None, position=None):
         abort(503)
     snapshot = position if mode == 'go' and position and '_goKeys' in position else None
     data = dict(mode=mode, size=size, history=[] if snapshot else history, action=action, side=side,
-                snapshot=snapshot)
+                snapshot=snapshot, capacity=capacity)
     try:
         output = subprocess.run(
             [node, '--max-old-space-size=96', str(directory / 'game-engine.mjs'), app.config['SITE_ROOT']],
@@ -98,51 +125,86 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
         token = request.cookies.get(cookie, '')
         return hashlib.sha256(token.encode()).hexdigest() if TOKEN.fullmatch(token) else None
 
-    def player(row):
+    def roster(code):
+        return {entry['seat']:entry for entry in db().execute(
+            'SELECT seat,identity,name FROM game_room_players WHERE code=?', (code,))}
+
+    def account_id():
+        return g.user['id'] if g.user else None
+
+    def is_banned(code):
+        return db().execute('SELECT 1 FROM game_room_bans WHERE code=? AND (identity=? OR account=?)',
+                            (code,client_id(),account_id())).fetchone() is not None
+
+    def player(row, seats=None):
         identity = client_id()
-        if identity and row['host'] == identity:
-            return 0
-        if identity and row['guest'] == identity:
-            return 1
+        if identity:
+            seats = roster(row['code']) if seats is None else seats
+            return next((seat for seat, entry in seats.items() if entry['identity'] == identity),None)
         return None
 
-    def credited_side(seat, round_no):
-        return seat if round_no % 2 else 1-seat
+    def side_for(seat, round_no, capacity):
+        return (seat-round_no+1) % capacity
 
     def lookup(code):
         code = code.upper()
         if not ROOM_CODE.fullmatch(code):
             abort(404)
-        row = db().execute('''SELECT r.*, n.name FROM game_rooms r
-            LEFT JOIN game_room_names n USING(code) WHERE r.code=?
+        row = db().execute('''SELECT r.*, n.name, COALESCE(l.capacity,2) AS capacity FROM game_rooms r
+            LEFT JOIN game_room_names n USING(code) LEFT JOIN game_room_capacity l USING(code) WHERE r.code=?
             AND (r.updated>? OR EXISTS (SELECT 1 FROM game_presence p WHERE p.code=r.code AND p.seen>?))''',
             (code, int(time.time()) - PRESENCE_TTL, int(time.time()) - PRESENCE_TTL)).fetchone()
         if row is None:
             abort(404)
+        if is_banned(row['code']):
+            abort(403)
         return row
 
     def describe(row):
-        seat = player(row)
-        side = None if seat is None else credited_side(seat, row['round_no'])
+        seats = roster(row['code'])
+        capacity = row['capacity']
+        seat = player(row, seats)
+        side = None if seat is None else side_for(seat, row['round_no'], capacity)
         position = json.loads(row['position'])
         if row['mode'] in room_variants.VARIANTS:
             position = room_variants.for_viewer(position, side)
         else:
             for key in ('_goKeys', '_goPasses'):
                 position.pop(key, None)
-        totals = [0, 0, 0]
-        for group in db().execute('SELECT winner,count(*) AS n FROM game_results WHERE code=? GROUP BY winner',
-                                  (row['code'],)):
-            totals[2 if group['winner'] is None else group['winner']] = group['n']
+        totals, losses, draws = [0]*capacity, [0]*capacity, 0
+        current_identities = {entry['identity']:seat_no for seat_no,entry in seats.items()}
+        for result in db().execute('''SELECT winner, identities FROM game_results
+                LEFT JOIN game_result_rosters USING(code,round_no) WHERE code=?''',(row['code'],)):
+            if result['winner'] is None:
+                draws += 1
+                continue
+            played = json.loads(result['identities']) if result['identities'] else identity_list(seats,capacity)
+            for seat_no, identity in enumerate(played):
+                if identity in current_identities:
+                    current = current_identities[identity]
+                    if seat_no == result['winner']:
+                        totals[current] += 1
+                    else:
+                        losses[current] += 1
         results = [dict(result) for result in db().execute('''SELECT round_no,winner,reason,score
             FROM game_results WHERE code=? ORDER BY round_no DESC LIMIT 8''', (row['code'],))]
         return dict(code=row['code'], name=row['name'] or row['host_name'] + '의 방',
                     mode=row['mode'], size=row['size'], public=bool(row['public']),
-                    ready=row['guest'] is not None, names=[row['host_name'], row['guest_name']],
+                    ready=len(seats) == capacity, count=len(seats), capacity=capacity,
+                    names=[seats[index]['name'] if index in seats else None for index in range(capacity)],
                     version=row['version'], round=row['round_no'], seat=seat,
                     side=side,
                     scoreVotes=row['score_votes'], rematchVotes=row['rematch_votes'],
-                    position=position, totals=totals, results=results)
+                    position=position, totals=totals+[draws], losses=losses, results=results)
+
+    def identity_list(seats, capacity):
+        return [seats[index]['identity'] if index in seats else None for index in range(capacity)]
+
+    def remember_account(connection, code, seat):
+        account = account_id()
+        if account:
+            connection.execute('INSERT OR IGNORE INTO game_player_accounts VALUES(?,?,?)',
+                               (code,seat,account))
 
     def display_name(default):
         return g.user['display_name'] if g.user else default
@@ -159,29 +221,33 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
             (SELECT tab FROM game_presence WHERE code=? AND identity=?
              ORDER BY seen DESC, tab=? DESC LIMIT -1 OFFSET 8)''', (code, identity, code, identity, tab))
 
-    def fresh_position(mode, size):
-        return room_variants.start(mode) if mode in room_variants.VARIANTS else evaluate(app,mode,size,[])
+    def fresh_position(mode, size, capacity):
+        return (room_variants.start(mode,capacity) if mode in room_variants.VARIANTS
+                else evaluate(app,mode,size,[],capacity=capacity))
 
     def sync(code, cursor):
         cutoff = int(time.time()) - PRESENCE_TTL
         status = db().execute('''SELECT r.version,
             r.updated>? AS fresh,
-            EXISTS (SELECT 1 FROM game_presence p WHERE p.code=r.code AND p.identity=r.host AND p.seen>?) AS host_online,
-            EXISTS (SELECT 1 FROM game_presence p WHERE p.code=r.code AND p.identity=r.guest AND p.seen>?) AS guest_online,
+            COALESCE((SELECT SUM(1 << s.seat) FROM game_room_players s WHERE s.code=r.code
+              AND EXISTS (SELECT 1 FROM game_presence p WHERE p.code=r.code AND p.identity=s.identity AND p.seen>?)),0) AS online,
             COALESCE((SELECT max(id) FROM game_chat c WHERE c.code=r.code),0) AS chat
-            FROM game_rooms r WHERE code=?''', (cutoff, cutoff, cutoff, code)).fetchone()
-        if status is None or not any(status[key] for key in ('fresh','host_online','guest_online')):
+            FROM game_rooms r WHERE code=?''', (cutoff, cutoff, code)).fetchone()
+        if status is None or not (status['fresh'] or status['online']):
             return None, None
-        online = status['host_online'] + 2*status['guest_online']
-        revision = status['version'], status['chat'], online
+        if is_banned(code):
+            return None, dict(banned=True)
+        revision = status['version'], status['chat'], status['online']
         if revision == cursor:
             return revision, {}
-        result = dict(version=revision[0], chatVersion=revision[1], online=online)
+        result = dict(version=revision[0], chatVersion=revision[1], online=revision[2])
         if cursor[0] != revision[0]:
             try:
                 result['room'] = describe(lookup(code))
             except NotFound:
                 return None, None
+            except Forbidden:
+                return None, dict(banned=True)
         if cursor[1] != revision[1]:
             result['chat'] = [dict(row) for row in reversed(db().execute('''SELECT id,seat,name,body,sent
                 FROM game_chat WHERE code=? ORDER BY id DESC LIMIT 60''', (code,)).fetchall())]
@@ -191,13 +257,18 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
     def games_lobby():
         sweep()
         cutoff = int(time.time()) - PRESENCE_TTL
-        rooms = db().execute('''SELECT r.code,mode,size,host_name,guest,position,n.name
-            FROM game_rooms r LEFT JOIN game_room_names n USING(code) WHERE public=1
+        rooms = db().execute('''SELECT r.code,mode,size,host_name,position,n.name,
+            COALESCE(l.capacity,2) AS capacity,
+            (SELECT count(*) FROM game_room_players s WHERE s.code=r.code) AS count
+            FROM game_rooms r LEFT JOIN game_room_names n USING(code)
+            LEFT JOIN game_room_capacity l USING(code) WHERE public=1
             AND (updated>? OR EXISTS (SELECT 1 FROM game_presence p WHERE p.code=r.code AND p.seen>?))
-            ORDER BY guest IS NOT NULL, updated DESC LIMIT 60''', (cutoff, cutoff)).fetchall()
+            AND NOT EXISTS (SELECT 1 FROM game_room_bans b WHERE b.code=r.code AND (b.identity=? OR b.account=?))
+            ORDER BY count=capacity, updated DESC LIMIT 60''', (cutoff,cutoff,client_id(),account_id())).fetchall()
         public_rooms = [dict(code=row['code'], name=row['name'] or row['host_name'] + '의 방',
                              mode=row['mode'], size=row['size'], host=row['host_name'],
-                             ready=row['guest'] is not None, finished=bool(json.loads(row['position'])['result']))
+                             ready=row['count'] == row['capacity'], count=row['count'], capacity=row['capacity'],
+                             finished=bool(json.loads(row['position'])['result']))
                         for row in rooms]
         response = jsonify(rooms=public_rooms)
         if client_id() is None:
@@ -217,11 +288,14 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
         if (not isinstance(mode,str) or mode not in MODES or type(size) is not int
                 or size not in MODES[mode] or type(public) is not bool):
             return fail('게임과 공개 여부를 선택해 주세요.')
+        capacity = data.get('capacity',2)
+        if type(capacity) is not int or not 2 <= capacity <= MAX_PLAYERS.get(mode,2):
+            return fail('이 게임에서 선택할 수 있는 참가 인원을 확인해 주세요.')
         name = data.get('name', '')
         if not isinstance(name, str) or len(name.strip()) > 40 or any(ord(char) < 32 for char in name.strip()):
             return fail('방 이름은 한 줄로 40자까지 입력해 주세요.')
         host = display_name('방장')
-        position = fresh_position(mode, size)
+        position = fresh_position(mode, size, capacity)
         sweep()
         timestamp = int(time.time())
         connection = db()
@@ -234,6 +308,8 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
                 if result.rowcount:
                     break
             connection.execute('INSERT INTO game_room_names VALUES(?,?)', (code,name.strip() or host + '의 방'))
+            connection.execute('INSERT INTO game_room_capacity VALUES(?,?)', (code,capacity))
+            remember_account(connection, code, 0)
             mark_present(connection, code, tab_id(data), identity, timestamp)
         return jsonify(describe(lookup(code))), 201
 
@@ -275,6 +351,8 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
                     break
                 if update:
                     ws.send(json.dumps(update, ensure_ascii=False))
+                    if update.get('banned'):
+                        break
                 # Every worker reads the same committed SQLite state. Keeping the
                 # socket read-only leaves writes protected by the normal CSRF flow.
                 if ws.receive(timeout=.18) is not None:
@@ -285,14 +363,16 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
 
     @app.post('/api/games/rooms/<code>/presence')
     def game_presence(code):
-        row = lookup(code)
         identity = client_id()
-        if player(row) is None:
-            return fail('대국 참가자만 입장 상태를 갱신할 수 있습니다.', 403)
         data = payload()
         tab = tab_id(data)
         connection = db()
         with connection:
+            connection.execute('BEGIN IMMEDIATE')
+            row = lookup(code)
+            seat = player(row)
+            if seat is None:
+                return fail('대국 참가자만 입장 상태를 갱신할 수 있습니다.', 403)
             if data.get('leave') is True:
                 connection.execute('DELETE FROM game_presence WHERE code=? AND tab=? AND identity=?',
                                    (row['code'],tab,identity))
@@ -300,17 +380,14 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
                     (SELECT 1 FROM game_presence WHERE code=? AND seen>?)''',
                     (row['code'],row['code'],int(time.time())-PRESENCE_TTL))
             else:
-                connection.execute('BEGIN IMMEDIATE')
-                if not connection.execute('SELECT 1 FROM game_rooms WHERE code=?', (row['code'],)).fetchone():
-                    abort(404)
+                remember_account(connection, row['code'], seat)
                 mark_present(connection, row['code'], tab, identity, int(time.time()))
         return '', 204
 
     @app.post('/api/games/rooms/<code>/chat')
     def game_chat(code):
         row = lookup(code)
-        seat = player(row)
-        if seat is None:
+        if player(row) is None:
             return fail('참가자만 채팅을 보낼 수 있습니다.', 403)
         body = payload().get('body')
         if not isinstance(body, str) or not 1 <= len(body.strip()) <= 240:
@@ -320,11 +397,13 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
         connection = db()
         with connection:
             connection.execute('BEGIN IMMEDIATE')
-            if not connection.execute('SELECT 1 FROM game_rooms WHERE code=?', (row['code'],)).fetchone():
-                abort(404)
+            row = lookup(code)
+            seats = roster(row['code'])
+            seat = player(row,seats)
+            if seat is None:
+                return fail('참가자만 채팅을 보낼 수 있습니다.', 403)
             connection.execute('INSERT INTO game_chat(code,seat,name,body,sent) VALUES(?,?,?,?,?)',
-                               (row['code'],seat,row['host_name'] if seat == 0 else row['guest_name'],
-                                body.strip(),int(time.time())))
+                               (row['code'],seat,seats[seat]['name'],body.strip(),int(time.time())))
             connection.execute('''DELETE FROM game_chat WHERE code=? AND id <
                 (SELECT id FROM game_chat WHERE code=? ORDER BY id DESC LIMIT 1 OFFSET 59)''',
                 (row['code'],row['code']))
@@ -332,32 +411,91 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
 
     @app.post('/api/games/rooms/<code>/join')
     def join_game_room(code):
-        row = lookup(code)
         identity = client_id()
         if identity is None:
             return fail('게임 페이지를 새로고침한 뒤 다시 시도해 주세요.', 409)
-        if player(row) is not None:
-            return jsonify(describe(row))
+        data = payload()
         connection = db()
         with connection:
+            connection.execute('BEGIN IMMEDIATE')
+            row = lookup(code)
+            seats = roster(row['code'])
+            seat = player(row,seats)
             timestamp = int(time.time())
-            changed = connection.execute('''UPDATE game_rooms SET guest=?,guest_name=?,version=version+1,updated=?
-                WHERE code=? AND guest IS NULL''',
-                (identity,display_name('도전자'),timestamp,row['code'])).rowcount
-            if changed:
-                mark_present(connection, row['code'], tab_id(payload()), identity, timestamp)
-        if not changed:
-            return fail('두 자리가 모두 찼습니다. 관전할 수 있습니다.', 409)
+            if seat is None:
+                seat = next((index for index in range(1,row['capacity']) if index not in seats),None)
+                if seat is None:
+                    return fail('모든 자리가 찼습니다. 관전할 수 있습니다.', 409)
+                name = display_name('도전자' if row['capacity'] == 2 else f'참가자 {seat+1}')
+                if seat == 1:
+                    connection.execute('UPDATE game_rooms SET guest=?,guest_name=? WHERE code=?',
+                                       (identity,name,row['code']))
+                else:
+                    connection.execute('INSERT INTO game_extra_players VALUES(?,?,?,?)',
+                                       (row['code'],seat,identity,name))
+                connection.execute('UPDATE game_rooms SET version=version+1,updated=? WHERE code=?',
+                                   (timestamp,row['code']))
+            remember_account(connection, row['code'], seat)
+            mark_present(connection, row['code'], tab_id(data), identity, timestamp)
+        return jsonify(describe(lookup(row['code'])))
+
+    @app.post('/api/games/rooms/<code>/ban')
+    def ban_game_player(code):
+        row = lookup(code)
+        if player(row) != 0:
+            return fail('방장만 참가자를 차단할 수 있습니다.', 403)
+        data = payload()
+        seat = data.get('seat')
+        if type(seat) is not int or not 1 <= seat < row['capacity']:
+            return fail('차단할 참가자를 선택해 주세요.')
+        if type(data.get('version')) is not int or data['version'] != row['version']:
+            return fail('방이 갱신됐습니다. 참가자를 확인한 뒤 다시 시도해 주세요.', 409)
+        connection = db()
+        # Prepare a clean board outside the write transaction. The version check
+        # below ensures the confirmed seat and current round have not changed.
+        ready = len(roster(row['code'])) == row['capacity']
+        reset = fresh_position(row['mode'],row['size'],row['capacity']) if ready else None
+        with connection:
+            connection.execute('BEGIN IMMEDIATE')
+            row = lookup(code)
+            if data['version'] != row['version']:
+                return fail('방이 갱신됐습니다. 참가자를 확인한 뒤 다시 시도해 주세요.', 409)
+            seats = roster(row['code'])
+            if seat not in seats:
+                return fail('이미 비어 있는 자리입니다.', 409)
+            account = connection.execute('''SELECT account FROM game_player_accounts a WHERE code=? AND seat=?
+                AND NOT EXISTS (SELECT 1 FROM game_player_accounts b
+                                WHERE b.code=a.code AND b.account=a.account AND b.seat<>a.seat)''',
+                (row['code'],seat)).fetchone()
+            identity = seats[seat]['identity']
+            connection.execute('INSERT OR IGNORE INTO game_room_bans VALUES(?,?,?)',
+                               (row['code'],identity,account['account'] if account else None))
+            connection.execute('''INSERT OR IGNORE INTO game_result_rosters
+                SELECT code,round_no,? FROM game_results WHERE code=?''',
+                (json.dumps(identity_list(seats,row['capacity'])),row['code']))
+            connection.execute('DELETE FROM game_presence WHERE code=? AND identity=?',(row['code'],identity))
+            connection.execute('DELETE FROM game_player_accounts WHERE code=? AND seat=?',(row['code'],seat))
+            if seat == 1:
+                connection.execute('UPDATE game_rooms SET guest=NULL,guest_name=NULL WHERE code=?',(row['code'],))
+            else:
+                connection.execute('DELETE FROM game_extra_players WHERE code=? AND seat=?',(row['code'],seat))
+            if reset:
+                connection.execute('''UPDATE game_rooms SET position=?,history='[]',round_no=round_no+1,
+                    score_votes=0,rematch_votes=0 WHERE code=?''',(json.dumps(reset),row['code']))
+            connection.execute('UPDATE game_rooms SET version=version+1,updated=? WHERE code=?',
+                               (int(time.time()),row['code']))
         return jsonify(describe(lookup(row['code'])))
 
     @app.post('/api/games/rooms/<code>/action')
     def game_action(code):
         row = lookup(code)
-        seat = player(row)
+        seats = roster(row['code'])
+        capacity = row['capacity']
+        seat = player(row,seats)
         if seat is None:
             return fail('대국 참가자만 조작할 수 있습니다.', 403)
-        if row['guest'] is None:
-            return fail('상대가 입장하면 대국을 시작합니다.', 409)
+        if len(seats) != capacity:
+            return fail('선택한 인원이 모두 입장하면 대국을 시작합니다.', 409)
         data = payload()
         if type(data.get('version')) is not int or data['version'] != row['version']:
             return fail('대국이 갱신되었습니다. 다시 시도해 주세요.', 409)
@@ -371,21 +509,30 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
         position = json.loads(row['position'])
         history = json.loads(row['history'])
         round_no, votes, rematch = row['round_no'], row['score_votes'], row['rematch_votes']
-        side = credited_side(seat, round_no)
+        side = side_for(seat, round_no, capacity)
         was_finished = bool(position['result'])
         if kind == 'rematch':
             if not was_finished:
                 return fail('대국이 끝난 뒤 다시 대국할 수 있습니다.', 409)
             rematch |= 1 << seat
-            if rematch == 3:
+            if rematch == (1 << capacity)-1:
                 round_no += 1
                 history, votes, rematch = [], 0, 0
-                position = fresh_position(row['mode'],row['size'])
+                position = fresh_position(row['mode'],row['size'],capacity)
         elif was_finished:
             return fail('이미 끝난 대국입니다.', 409)
+        elif side in position.get('out',[]):
+            return fail('이번 경기를 이미 기권했습니다.', 409)
         elif kind == 'resign':
             votes = 0
-            position['result'] = dict(winner=1-side, reason='resign')
+            if variant:
+                room_variants.resign(position,side)
+            elif capacity == 2:
+                position['result'] = dict(winner=1-side, reason='resign')
+            else:
+                event = dict(kind='resign')
+                position = evaluate(app,row['mode'],row['size'],history,event,side,capacity=capacity)
+                history.append(event | {'side':side})
         elif variant:
             if not room_variants.apply(position, side, data):
                 return fail('지금은 이 선택을 할 수 없습니다. 차례와 게임 규칙을 확인해 주세요.', 422)
@@ -409,7 +556,7 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
                             return fail('승격할 말을 선택해 주세요.')
                         event['promotion'] = data['promotion']
                     event['kind'] = 'score' if kind == 'approveScore' else kind
-                    updated = evaluate(app,row['mode'],row['size'],history,event,side,position)
+                    updated = evaluate(app,row['mode'],row['size'],history,event,side,position,capacity)
                     if updated.get('invalid'):
                         return fail('지금은 이 수를 둘 수 없습니다. 차례와 게임 규칙을 확인해 주세요.', 422)
                     position = updated
@@ -426,8 +573,10 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
             if result and not was_finished:
                 winner = result['winner']
                 if winner is not None:
-                    winner = credited_side(winner, round_no)
+                    winner = (winner+round_no-1) % capacity
                 points = position['estimate']['points'] if result['reason'] == 'score' else None
                 connection.execute('INSERT INTO game_results VALUES(?,?,?,?,?)',
                     (row['code'],round_no,winner,result['reason'],json.dumps(points) if points else None))
+                connection.execute('INSERT INTO game_result_rosters VALUES(?,?,?)',
+                    (row['code'],round_no,json.dumps(identity_list(seats,capacity))))
         return jsonify(describe(lookup(row['code'])))

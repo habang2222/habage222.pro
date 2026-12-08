@@ -1,10 +1,12 @@
-import {createVariantView} from './game-variants.js?v=2';
+import {createVariantView} from './game-variants.js?v=3';
 
 const byId = id => document.getElementById(id);
 const modeNames = {gomoku:'오목', go:'바둑', chess:'체스', janggi:'장기',
   'color-rush':'우노', 'route-race':'쿼리도', 'number-meld':'루미큐브'};
 const sizes = {gomoku:15, chess:8, janggi:9, 'color-rush':0, 'route-race':7, 'number-meld':0};
-const colorNames = {black:'흑', white:'백', w:'백', b:'흑', cho:'초', han:'한', 'jade-side':'비취', 'coral-side':'산호'};
+const colorNames = {black:'흑', white:'백', coral:'적', w:'백', b:'흑', cho:'초', han:'한',
+  'jade-side':'비취', 'coral-side':'산호', 'gold-side':'금색', 'indigo-side':'남색'};
+const maxPlayers = {gomoku:3, 'color-rush':4, 'route-race':4, 'number-meld':4};
 const chessNames = {k:'킹', q:'퀸', r:'룩', b:'비숍', n:'나이트', p:'폰'};
 const chessSymbols = {k:'♚', q:'♛', r:'♜', b:'♝', n:'♞', p:'♟'};
 const janggiNames = {king:'장', guard:'사', chariot:'차', cannon:'포', horse:'마', elephant:'상', pawn:'졸'};
@@ -15,17 +17,19 @@ const hints = {
   go:'두 번 연속으로 쉬면 계가를 시작합니다. 살아 있는 돌과 집을 더하고 백에 덤 6.5점을 줍니다.',
   chess:'말을 고르면 이동할 수 있는 칸이 표시됩니다.',
   janggi:'초가 먼저 둡니다. 기본 이동·장군·외통을 적용합니다. 연속 두 번 쉬면 무승부입니다.',
-  'color-rush':'색이나 숫자가 같은 카드를 내세요. 별 카드는 새 색을 고르고, +2는 상대가 두 장을 뽑습니다. 먼저 손패를 비우면 승리합니다.',
-  'route-race':'말을 옆 칸으로 움직이거나 칸 사이에 장벽을 놓으세요. 양쪽의 도착 경로를 남겨야 합니다. 반대편 줄에 먼저 도착하면 승리합니다.',
+  'color-rush':'색이나 숫자가 같은 카드를 내세요. 별 카드는 새 색을 고르고, +2는 다음 차례 참가자가 두 장을 뽑습니다. 먼저 손패를 비우면 승리합니다.',
+  'route-race':'말을 움직이거나 칸 사이에 장벽을 놓으세요. 모두의 도착 경로를 남겨야 합니다. 자기 말과 같은 색의 반대편 가장자리에 먼저 도착하면 승리합니다.',
   'number-meld':'같은 숫자에 서로 다른 색, 또는 같은 색에 연속된 숫자 3개 이상을 내세요. 첫 조합은 24점 이상입니다. 이후 기존 조합에 타일도 붙일 수 있습니다.'
 };
 const controls = Object.fromEntries(['take-seat','watch-match','game-pass','game-score','game-resume',
   'game-resign','game-rematch'].map(id => [id,byId(id)]));
 const lobby = byId('game-lobby'), roomPanel = byId('game-room'), board = byId('game-board');
 const promotion = byId('chess-promotion'), resign = byId('confirm-resign');
+const banDialog = byId('confirm-ban');
 const roomCodePattern = /^[A-HJ-NP-Z2-9]{8}$/;
 let room = null, currentCode = null, watch = false, csrf = null, pending = false;
 let routeVersion = 0, selected = null, cells = [], renderedKey = '', promotionMove = null;
+let banTarget = null;
 let socket, syncTimer, presenceTimer, presenceFlight, reconnectTimer, readyTimer;
 let online = -1, chatVersion = -1, live = false, leaving = false, chatPending = false;
 const tabId = crypto.randomUUID().replaceAll('-','');
@@ -105,6 +109,9 @@ function setRoom(code, asSpectator) {
   watch = asSpectator;
   selected = null;
   room = null;
+  banTarget = null;
+  if (banDialog.open) banDialog.close();
+  if (resign.open) resign.close();
   online = chatVersion = -1;
   chatLog.replaceChildren(element('p','game-hint','아직 메시지가 없습니다.'));
   chatInput.value = '';
@@ -130,7 +137,7 @@ async function openRoom(code, asSpectator = false, join = false, changeUrl = tru
     if (version !== routeVersion) return;
     setRoom(null,false);
     route(null,false,true);
-    message(error.message);
+    message(error.status === 403 ? '이 방에서 차단됐습니다.' : error.message);
     loadLobby();
   }
 }
@@ -147,7 +154,7 @@ async function loadLobby() {
       const info = element('div','lobby-room-info');
       const modeLabel = modeNames[item.mode]+(item.mode === 'go' ? ` ${item.size}줄` : '');
       info.append(element('strong','',item.name || modeLabel),
-        element('p','game-hint',`${modeLabel} · ${item.host} · ${item.finished ? '대국 종료' : item.ready ? '대국 중' : '상대 대기 중'}`));
+        element('p','game-hint',`${modeLabel} · ${item.host} · ${item.count ?? (item.ready ? 2 : 1)}/${item.capacity ?? 2}명 · ${item.finished ? '대국 종료' : item.ready ? '대국 중' : '참가 대기 중'}`));
       const actions = element('div','game-actions');
       if (!item.ready) actions.append(button('참가',() => openRoom(item.code,false,true)));
       actions.append(button('관전',() => openRoom(item.code,true)));
@@ -186,9 +193,19 @@ byId('leave-room').addEventListener('click', async () => {
   await leaveRoom();
   await loadLobby();
 });
+function updateCreateOptions(mode) {
+  byId('game-size').hidden = mode !== 'go';
+  const label = byId('game-capacity'), select = label.querySelector('select');
+  const limit = maxPlayers[mode] ?? 2;
+  const previous = Math.min(Number(select.value) || 2,limit);
+  label.hidden = limit === 2;
+  select.replaceChildren(...Array.from({length:limit-1},(_,index) => new Option(`${index+2}명`,index+2)));
+  select.value = previous;
+}
 byId('room-create').addEventListener('change',event => {
-  if (event.target.name === 'mode') byId('game-size').hidden = event.target.value !== 'go';
+  if (event.target.name === 'mode') updateCreateOptions(event.target.value);
 });
+updateCreateOptions(byId('room-create').querySelector('[name="mode"]:checked').value);
 byId('room-create').addEventListener('submit',async event => {
   event.preventDefault();
   if (pending || leaving) return;
@@ -198,7 +215,7 @@ byId('room-create').addEventListener('submit',async event => {
   try {
     await api('/api/games/lobby');
     const result = await post('/rooms',{mode,size:sizes[mode] ?? Number(data.get('size')),
-      public:data.get('visibility') === 'public',name:data.get('name'),tab:tabId});
+      public:data.get('visibility') === 'public',name:data.get('name'),capacity:Number(data.get('capacity')),tab:tabId});
     setRoom(result.code,false);
     route(result.code);
     adopt(result);
@@ -246,15 +263,16 @@ byId('copy-room').addEventListener('click',async () => {
   try { await navigator.clipboard.writeText(link.href); message('초대 링크를 복사했습니다.'); }
   catch (_) { message('초대 코드 '+room.code+'를 상대에게 보내 주세요.'); }
 });
-function roomClosed() {
+function roomClosed(text = '참가자가 모두 나가 방이 닫혔습니다.') {
   setRoom(null,false);
   route(null,false,true);
-  message('참가자가 모두 나가 방이 닫혔습니다.');
+  message(text);
   loadLobby();
 }
 function receive(update) {
   if (!update) return;
   if (update.closed) { roomClosed(); return; }
+  if (update.banned) { roomClosed('이 방에서 차단됐습니다.'); return; }
   const changedOnline = online !== update.online;
   online = update.online;
   if (update.room) adopt(update.room);
@@ -355,14 +373,21 @@ controls['game-pass'].addEventListener('click',() => action('pass'));
 controls['game-score'].addEventListener('click',() => action('approveScore'));
 controls['game-resume'].addEventListener('click',() => action('resume'));
 controls['game-rematch'].addEventListener('click',() => action('rematch'));
-controls['game-resign'].addEventListener('click',() => { resign.returnValue = ''; resign.showModal(); });
+controls['game-resign'].addEventListener('click',() => {
+  byId('resign-detail').textContent = (room.position.colors.length - (room.position.out?.length ?? 0)) > 2
+    ? '이번 경기에서 빠지며 남은 참가자는 계속 플레이합니다.' : '남은 참가자의 승리로 기록됩니다.';
+  resign.returnValue = '';
+  resign.showModal();
+});
 resign.addEventListener('close',() => { if (resign.returnValue === 'resign') action('resign'); });
 promotion.addEventListener('close',() => {
   if (promotion.returnValue && promotionMove) action('move',{...promotionMove,promotion:promotion.returnValue});
   promotionMove = null;
 });
 
-function canPlay() { return !watch && room.seat !== null && room.ready && !room.position.result; }
+function canPlay() {
+  return !watch && room.seat !== null && room.ready && !room.position.result && !room.position.out?.includes(room.side);
+}
 function choose(x,y) {
   const {position,mode} = room;
   if (!canPlay() || pending) return;
@@ -490,25 +515,64 @@ function renderBoard() {
   }
   drawWinLine(position);
 }
-function seatFor(side) { return room.round%2 ? side : 1-side; }
-function playerName(side) { return room.names[seatFor(side)] || '상대 대기 중'; }
+function seatFor(side) { return (side+room.round-1)%room.names.length; }
+function playerName(side) { return room.names[seatFor(side)] || '참가 대기 중'; }
+function colorLabel(side) {
+  if (['color-rush','number-meld'].includes(room.mode)) return `${seatFor(side)+1}번`;
+  return colorNames[room.position.colors[side]];
+}
+function confirmBan(seat) {
+  if (pending || !room?.names[seat]) return;
+  banTarget = {seat,version:room.version};
+  byId('ban-title').textContent = `${room.names[seat]} 님을 차단할까요?`;
+  byId('ban-detail').textContent = room.ready && !room.position.result
+    ? '현재 경기는 취소됩니다. 차단된 참가자는 방을 나가고, 자리가 차면 새 경기가 시작됩니다.'
+    : '이 참가자는 방을 나가며 이 방에 다시 들어올 수 없습니다.';
+  banDialog.returnValue = '';
+  banDialog.showModal();
+}
+banDialog.addEventListener('close',async () => {
+  const target = banTarget;
+  banTarget = null;
+  if (banDialog.returnValue !== 'ban' || !target || !room || room.seat !== 0 || pending) return;
+  const version = routeVersion;
+  const stopped = room.ready && !room.position.result;
+  pending = true;
+  try {
+    const updated = await post('/rooms/'+room.code+'/ban',target);
+    if (version === routeVersion) {
+      adopt(updated);
+      message(stopped ? '현재 경기를 취소했습니다. 새 참가자를 기다립니다.' : '참가자를 차단했습니다.');
+    }
+  } catch (error) {
+    if (version === routeVersion) message(error.message);
+  } finally { pending = false; }
+});
 function renderPlayers() {
   const {position} = room, container = byId('game-players');
   container.replaceChildren();
-  for (const side of [0,1]) {
+  for (const [side] of position.colors.entries()) {
     const seat = seatFor(side);
     const card = element('div','player-card');
     card.classList.toggle('on-turn',room.ready && !position.result && !position.scoring && side===position.turn);
-    const color = element('span','player-color',colorNames[position.colors[side]]);
-    const player = element('strong','',playerName(side)+(room.seat===seat ? ' (나)' : ''));
+    const color = element('span','player-color',colorLabel(side));
+    const name = room.names[seat];
+    const suffix = [seat === 0 && name ? '방장' : '',room.seat === seat ? '나' : ''].filter(Boolean).join(' · ');
+    const player = element('strong','',playerName(side)+(suffix ? ` (${suffix})` : ''));
     const disconnected = online !== -1 && room.names[seat] && !(online & (1<<seat));
     const extra = position.counts ? ` · 손패 ${position.counts[side]}개` : '';
-    const total = element('span','game-hint',`${room.totals[seat]}승 ${room.totals[1-seat]}패` +
-      extra + (disconnected ? ' · 자리 비움' : ''));
+    const total = element('span','game-hint',`${room.totals[seat]}승 ${room.losses?.[seat] ?? room.totals[1-seat] ?? 0}패` +
+      extra + (position.out?.includes(side) ? ' · 기권' : disconnected ? ' · 자리 비움' : ''));
     card.append(color,player,total);
+    if (room.seat === 0 && seat !== 0 && name) {
+      const kick = button('차단',() => confirmBan(seat));
+      kick.classList.add('ban-player');
+      kick.setAttribute('aria-label',name+' 님 차단');
+      card.append(kick);
+    }
     container.append(card);
   }
-  byId('match-history').textContent = `${room.round}번째 대국 · 무승부 ${room.totals[2]}회`;
+  byId('match-history').textContent = `${room.round}번째 대국 · 무승부 ${room.totals.at(-1)}회`;
 }
 function renderStatus() {
   const {position} = room, result = position.result;
@@ -518,16 +582,16 @@ function renderStatus() {
     if (room.side !== null && !watch && result.winner !== null) text += result.winner===room.side ? ' · 승' : ' · 패';
     if (result.reason !== 'draw') text += ' · '+reasons[result.reason];
     if (room.rematchVotes) text += ' · 재대국 응답 대기';
-  } else if (!room.ready) text = '상대가 들어오면 대국을 시작합니다.';
+  } else if (!room.ready) text = `참가자 ${room.count ?? room.names.filter(Boolean).length}/${room.names.length}명 · 모두 모이면 시작합니다.`;
   else if (position.scoring) text = '계가 중 · 죽은 돌을 표시하고 양쪽이 동의해 주세요.';
   else {
-    text = colorNames[position.colors[position.turn]]+' 차례';
+    text = playerName(position.turn)+' 차례';
     if (canPlay() && position.turn===room.side) text += ' · 내 차례';
     if (position.checked) text += room.mode === 'chess' ? ' · 체크' : ' · 장군';
   }
   byId('game-status').textContent = text;
   byId('game-role').textContent = watch || room.seat===null ? '관전'
-    : colorNames[position.colors[room.side]]+'으로 참가 중';
+    : position.out?.includes(room.side) ? '기권 · 관전 중' : colorLabel(room.side)+' 참가 중';
 }
 function renderControls() {
   const {position} = room;
@@ -548,7 +612,7 @@ function renderRoom() {
   const {position} = room;
   roomPanel.hidden = false;
   byId('room-name').textContent = room.name || modeNames[room.mode];
-  const rulesLabel = position.variant ? ' · 사이트 2인 규칙' : '';
+  const rulesLabel = position.variant ? ' · 사이트 규칙' : '';
   byId('room-kind').textContent = modeNames[room.mode]+rulesLabel+' · '+(room.public ? '공개 방' : '비공개 방');
   byId('room-code').textContent = room.code;
   renderStatus();

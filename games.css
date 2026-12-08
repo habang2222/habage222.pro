@@ -59,6 +59,7 @@
 .player-card.on-turn { border-color: #85cfb9; }
 .player-card > strong { overflow-wrap: anywhere; }
 .player-card > .game-hint { grid-column: 2; margin: 0; }
+.player-card .ban-player { grid-column: 3; grid-row: 1/3; min-height: 32px; padding: 4px 7px; font-size: 12px; }
 .player-color { grid-row: 1/3; background: #294f4b; width: 35px; height: 35px; display: grid; place-items: center; border-radius: 50%; }
 .game-chat { display: grid; align-content: start; gap: 8px; height: 224px; overflow-y: auto; overscroll-behavior: contain; padding: 9px; border: 1px solid #335656; border-radius: 10px; background: #102b2b; }
 .chat-line { border-radius: 8px; padding: 7px 9px; background: #254747; min-width: 0; }
@@ -100,6 +101,7 @@
 .game-piece.stone { position: absolute; inset: 8.5%; border-radius: 50%; }
 .stone.black { background: radial-gradient(circle at 30% 23%,#63646a,#11161c 70%); box-shadow: 0 2px 3px #30200d88; }
 .stone.white { background: radial-gradient(circle at 30% 23%,white,#efe8d4 80%); box-shadow: 0 2px 3px #30200d88; }
+.stone.coral { background: radial-gradient(circle at 30% 23%,#ffad93,#ad3638 75%); box-shadow: 0 2px 3px #30200d88; }
 .star .game-piece:not(.stone):empty,.territory-black .game-piece:not(.stone):empty,.territory-white .game-piece:not(.stone):empty { background: #765432; width: 17%; aspect-ratio: 1; border-radius: 50%; }
 .territory-black .game-piece:not(.stone):empty { background: #303b3a; width: 30%; border-radius: 1px; }
 .territory-white .game-piece:not(.stone):empty { background: #fff9ea; width: 30%; border-radius: 1px; }
@@ -120,7 +122,7 @@
 .variant-deck { width: 78px; min-height: 100px; border: 2px dashed #b0dcca; color: #dbf5e9; background: #235147; padding: 8px; border-radius: 10px; }
 .variant-deck:not(:disabled):hover { background: #366b5f; }
 .game-token { display: inline-grid; place-content: center; text-align: center; width: 52px; height: 68px; border: 1px solid #ffffff56; border-radius: 8px; color: #fff; font-size: 24px; font-weight: 800; background: #485669; box-shadow: 0 2px 3px #102323aa; }
-.game-token small { font-size: 10px; }
+.game-token.color-swatch { width: 42px; height: 42px; cursor: pointer; }
 .game-token.coral,.route-pawn.coral-side { background: #a53d44; }
 .game-token.jade,.route-pawn.jade-side { background: #227358; }
 .game-token.gold { color: #282009; background: #efc650; }
@@ -131,17 +133,20 @@
 .variant-table.meld-table { align-items: start; align-content: start; justify-content: start; gap: 8px; }
 .meld-group { display: flex; flex-wrap: wrap; gap: 3px; padding: 6px; border: 1px solid #58917f; border-radius: 9px; background: #183b35; }
 .meld-group .game-token { width: 33px; height: 44px; font-size: 17px; }
-.meld-group .game-token small { font-size: 8px; }
 .route-grid { max-width: 450px; margin: 12px auto; display: grid; grid-template-columns: repeat(6,minmax(0,1fr) 12px) minmax(0,1fr); gap: 2px; }
 .route-square { display: grid; place-items: center; aspect-ratio: 1; min-width: 0; border: 1px solid #9fc5b1; border-radius: 5px; color: #143034; background: #b4d5be; padding: 0; }
 .route-square.goal-top { background: #ebacaa; }
 .route-square.goal-bottom { background: #83d0b0; }
+.route-square.goal-right { border-right: 5px solid #efc650; }
+.route-square.goal-left { border-left: 5px solid #777fe0; }
 .route-square:not(:disabled) { box-shadow: inset 0 0 0 3px #256a57; }
 .route-square:not(:disabled):hover { outline: 2px solid #e1ff92; }
 .route-edge { background: #224c43; border: 0; border-radius: 3px; min-width: 0; min-height: 12px; padding: 0; }
 .route-edge:not(:disabled):hover { background: #e1ff92; }
 .route-edge.blocked { background: #ebc073; }
 .route-pawn { display: grid; place-items: center; width: 74%; height: 74%; color: white; border-radius: 40%; border: 1px solid white; font-size: clamp(10px,3vw,20px); font-weight: 800; }
+.route-pawn.gold-side { background: #efc650; color: #282009; }
+.route-pawn.indigo-side { background: #4f54a1; }
 
 @media (max-width: 760px) {
   .match-layout,.game-lobby { grid-template-columns: 1fr; }

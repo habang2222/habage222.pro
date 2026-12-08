@@ -156,3 +156,84 @@ class OnlineGamesTests(unittest.TestCase):
         self.assertIsNone(position['board'][2][2])
         self.assertEqual(position['captures']['black'],1)
         self.assertNotIn('_goKeys',position)
+
+    def test_gomoku_three_players_rotate_colors_and_third_player_wins(self):
+        for mode,size in [('go',9),('chess',8),('janggi',9)]:
+            response = self.post(self.a,'/api/games/rooms',dict(mode=mode,size=size,public=False,capacity=3))
+            self.assertEqual(response.status_code,400)
+        path, _ = self.setup_room('gomoku',15,True,capacity=3)
+        second = self.post(self.b,path+'/join',{}).json
+        self.assertFalse(second['ready'])
+        self.assertEqual((second['count'],second['capacity']), (2,3))
+        self.assertEqual(self.act(self.a,path,'move',x=0,y=0).status_code,409)
+        third = self.post(self.spectator,path+'/join',{}).json
+        self.assertEqual((third['seat'],third['side'],third['ready']), (2,2,True))
+        self.assertEqual(self.get(self.a,path+'/sync').json['online'],7)
+        self.assertEqual(self.act(self.spectator,path,'move',x=0,y=0).status_code,422)
+        for x in range(5):
+            for user,y in [(self.a,(x%2)*2),(self.b,4+(x%2)*2),(self.spectator,10)]:
+                move = self.act(user,path,'move',x=x,y=y)
+                self.assertEqual(move.status_code,200,move.json)
+        self.assertEqual(move.json['position']['winLine'],[{'x':0,'y':10},{'x':4,'y':10}])
+        self.assertEqual(move.json['position']['result']['winner'],2)
+        self.assertEqual(move.json['totals'],[0,0,1,0])
+        self.assertEqual(move.json['losses'],[1,1,0])
+        for player in (self.a,self.b,self.spectator):
+            new = self.act(player,path,'rematch').json
+        self.assertEqual((new['round'],new['side']), (2,1))
+        self.assertEqual(self.act(self.b,path,'resign').json['position']['turn'],1)
+        self.assertEqual(self.act(self.spectator,path,'resign').json['position']['result']['winner'],2)
+
+    def test_four_player_variants_deal_and_rotate_without_leaking_hands(self):
+        fourth = self.app.test_client()
+        self.get(fourth,'/api/games/lobby')
+        for mode,size in [('color-rush',0),('number-meld',0),('route-race',7)]:
+            with self.subTest(mode=mode):
+                path,_ = self.setup_room(mode,size,False,capacity=4)
+                for player in (self.b,self.spectator,fourth):
+                    last = self.post(player,path+'/join',{}).json
+                self.assertEqual((last['seat'],last['count'],last['ready']), (3,4,True))
+                self.assertEqual(self.get(self.a,path+'/sync').json['online'],15)
+                if mode == 'route-race':
+                    self.assertEqual(last['position']['pawns'],[3,45,21,27])
+                    self.assertEqual(self.act(self.a,path,'variant',play='step',to=10).json['position']['turn'],1)
+                else:
+                    self.assertNotIn('hands',last['position'])
+                    self.assertNotIn('deck',last['position'])
+                    out = self.act(self.b,path,'resign')
+                    self.assertEqual(out.json['position']['out'],[1])
+                    self.assertEqual(self.act(self.a,path,'variant',play='draw').json['position']['turn'],2)
+                    self.assertEqual(self.act(self.spectator,path,'variant',play='draw').json['position']['turn'],3)
+                    self.assertEqual(self.act(fourth,path,'variant',play='draw').json['position']['turn'],0)
+
+    def test_host_ban_removes_seat_and_blocks_return_without_losing_other_players(self):
+        path, created = self.setup_room('color-rush',0,True,capacity=3)
+        self.post(self.b,path+'/join',{})
+        self.post(self.spectator,path+'/join',{})
+        last = self.act(self.a,path,'variant',play='draw').json
+        self.assertEqual(self.post(self.b,path+'/ban',dict(seat=2,version=last['version'])).status_code,403)
+        self.assertEqual(self.post(self.a,path+'/ban',dict(seat=1,version=last['version']-1)).status_code,409)
+        changed = self.post(self.a,path+'/ban',dict(seat=1,version=last['version']))
+        self.assertEqual(changed.status_code,200,changed.json)
+        self.assertFalse(changed.json['ready'])
+        self.assertEqual((changed.json['count'],changed.json['round']), (2,2))
+        self.assertEqual(self.get(self.b,path+'/sync').json,{'banned':True})
+        self.assertNotIn(created['code'],[room['code'] for room in self.get(self.b,'/api/games/lobby').json['rooms']])
+        self.assertEqual(self.post(self.b,path+'/join',{}).status_code,403)
+        self.assertEqual(self.post(self.b,path+'/chat',dict(body='test')).status_code,403)
+        self.assertEqual(self.post(self.b,path+'/presence',{}).status_code,403)
+        substitute = self.app.test_client()
+        self.get(substitute,'/api/games/lobby')
+        ready = self.post(substitute,path+'/join',{}).json
+        self.assertEqual((ready['seat'],ready['ready']), (1,True))
+        self.assertEqual(self.get(self.spectator,path).json['seat'],2)
+
+    def test_multiplayer_wild_card_penalty_targets_next_active_player(self):
+        state = start('color-rush',4)
+        state['out'] = [1]
+        color = state['color']
+        state['hands'][0] = [[color,'+2'],[color,'3']]
+        third = len(state['hands'][2])
+        self.assertTrue(apply(state,0,{'play':'card','card':0}))
+        self.assertEqual(state['turn'],2)
+        self.assertEqual(len(state['hands'][2]),third+2)

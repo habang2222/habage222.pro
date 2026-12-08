@@ -5,18 +5,20 @@ import {pathToFileURL} from 'node:url';
 const site = process.argv[2];
 const {Gomoku, Go, Janggi} = await import(pathToFileURL(join(site, 'board-rules.js')));
 const {Chess} = await import(pathToFileURL(join(site, 'chess-rules-1-4-0.js')));
-const {mode, size, history, action, side, snapshot} = JSON.parse(readFileSync(0, 'utf8'));
+const {mode, size, history, action, side, snapshot, capacity = 2} = JSON.parse(readFileSync(0, 'utf8'));
 const chess = mode === 'chess';
 const go = mode === 'go';
-const game = {gomoku:() => new Gomoku(), go:() => new Go(size), chess:() => new Chess(), janggi:() => new Janggi()}[mode]();
-const [first, second] = chess ? ['w','b'] : mode === 'janggi' ? ['cho','han'] : ['black','white'];
-const turn = () => (chess ? game.turn() : game.turn) === first ? 0 : 1;
+const colors = chess ? ['w','b'] : mode === 'janggi' ? ['cho','han']
+  : capacity === 3 ? ['black','white','coral'] : ['black','white'];
+const game = {gomoku:() => new Gomoku(colors), go:() => new Go(size), chess:() => new Chess(), janggi:() => new Janggi()}[mode]();
+const turn = () => colors.indexOf(chess ? game.turn() : game.turn);
 const at = (x,y) => String.fromCharCode(97 + x) + (8-y);
 const coords = square => ({x:square.charCodeAt(0)-97,y:8-Number(square[1])});
 const width = chess ? 8 : game.board[0].length, height = chess ? 8 : game.board.length;
 const valid = (x,y) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && x < width && y >= 0 && y < height;
 let moveCount = 0, recent = [];
 let last = null;
+const out = new Set();
 
 function remember(event) {
   moveCount++;
@@ -25,17 +27,23 @@ function remember(event) {
 }
 
 function outcome() {
+  if (out.size === capacity-1) return {winner:colors.findIndex((_, side) => !out.has(side)), reason:'resign'};
   if (chess && game.isCheckmate()) return {winner:1-turn(), reason:'checkmate'};
   if (chess && game.isDraw()) return {winner:null, reason:'draw'};
   if (go && game.result) return {winner:game.result.black > game.result.white ? 0 : 1, reason:'score'};
-  if (game.winner) return {winner:game.winner === 'draw' ? null : game.winner === first ? 0 : 1,
+  if (game.winner) return {winner:game.winner === 'draw' ? null : colors.indexOf(game.winner),
     reason:game.winner === 'draw' ? 'draw' : mode === 'gomoku' ? 'five' : 'mate'};
   return null;
 }
 
 function apply(move, actor) {
-  if (outcome()) return false;
+  if (outcome() || out.has(actor)) return false;
   const {kind, x, y, toX, toY, promotion} = move;
+  if (kind === 'resign' && mode === 'gomoku' && capacity === 3) {
+    out.add(actor);
+    while (out.has(turn())) game.turn = colors[(turn()+1) % capacity];
+    return true;
+  }
   if (go && game.scoring) {
     if (kind === 'dead' && valid(x,y) && game.board[y][x]) game.markDead(x,y);
     else if (kind === 'resume') game.resume();
@@ -52,6 +60,7 @@ function apply(move, actor) {
   if (kind !== 'move' || !valid(x,y)) return false;
   if (mode === 'gomoku' || go) {
     if (!game.place(x,y)) return false;
+    while (out.has(turn())) game.turn = colors[(turn()+1) % capacity];
     last = {x,y};
     remember({side:actor, x, y});
     return true;
@@ -102,7 +111,7 @@ if (action && !apply(action,side)) {
   }
   process.stdout.write(JSON.stringify({
     board:chess ? game.board().map(row => row.map(piece => piece && ({kind:piece.type, side:piece.color}))) : game.board,
-    turn:turn(), width, height, colors:[first,second], legal:moves, result, last,
+    turn:turn(), width, height, colors, legal:moves, result, last, out:[...out],
     winLine:game.winLine, checked:chess ? game.inCheck() : game.checked,
     scoring:Boolean(go && game.scoring), captures:game.captures,
     dead:go ? [...game.dead] : [], estimate:go && game.scoring ? game.estimate() : null,

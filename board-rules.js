@@ -3,9 +3,10 @@ export function emptyBoard(width, height = width) {
 }
 
 export class Gomoku {
-  constructor() {
+  constructor(colors = ['black', 'white']) {
     this.board = emptyBoard(15);
-    this.turn = 'black';
+    this.colors = colors;
+    this.turn = colors[0];
     this.winner = null;
     this.last = null;
     this.winLine = null;
@@ -29,7 +30,7 @@ export class Gomoku {
       }
     }
     if (!this.winner && this.history.length === 225) this.winner = 'draw';
-    this.turn = color === 'black' ? 'white' : 'black';
+    this.turn = this.colors[(this.colors.indexOf(color) + 1) % this.colors.length];
     return true;
   }
 
