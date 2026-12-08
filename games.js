@@ -560,7 +560,7 @@ function renderPlayers() {
     const suffix = [seat === 0 && name ? '방장' : '',room.seat === seat ? '나' : ''].filter(Boolean).join(' · ');
     const player = element('strong','',playerName(side)+(suffix ? ` (${suffix})` : ''));
     const disconnected = online !== -1 && room.names[seat] && !(online & (1<<seat));
-    const extra = position.counts ? ` · 손패 ${position.counts[side]}개` : '';
+    const extra = name && position.counts ? ` · 손패 ${position.counts[side]}개` : '';
     const total = element('span','game-hint',`${room.totals[seat]}승 ${room.losses?.[seat] ?? room.totals[1-seat] ?? 0}패` +
       extra + (position.out?.includes(side) ? ' · 기권' : disconnected ? ' · 자리 비움' : ''));
     card.append(color,player,total);
