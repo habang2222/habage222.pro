@@ -3,6 +3,18 @@
 헤더의 API 키는 `/api.html`, 서버 대여는 `/servers.html`, 관리자는 `/admin.html`에서 사용합니다.
 기존 `/services.html`은 두 전용 페이지로 안내합니다. 메인 링크 목록에는 서비스 카드를 넣지 않습니다.
 
+## 온라인 보드게임
+
+`games.html`은 기존 Flask와 SQLite를 사용합니다. 방과 대국 결과는 같은 DB에 저장되며,
+마지막 대국 활동 후 7일 동안 방을 다시 열 수 있습니다. 공개 방만 로비에 표시됩니다.
+익명 참가자의 브라우저에는 대국 좌석 복구용 쿠키를 둡니다. 서버에는 쿠키의 해시만 저장합니다.
+
+서버의 `app` 디렉터리에 `online_games.py`와 `game-engine.mjs`를 설치합니다. 규칙 엔진은
+`site`의 `board-rules.js`, `chess-rules-1-4-0.js`와 Node.js 24 LTS를 사용합니다.
+운영 서버는 공식 배포본을 확인해 설치한 `/srv/files/app/runtime/node`를 사용합니다.
+로컬에서는 PATH의 Node.js를 사용합니다. `python -m unittest test_online_games`로
+공개·비공개 방, 동시 요청의 버전 충돌, 좌석 권한, 승리선, 계가, 재대국을 확인합니다.
+
 ## Google·GitHub 로그인 공개 설정과 개인정보 요청
 
 공개 OAuth 콘솔에 입력할 앱 설명, 홈페이지·정책 URL, 지원 연락처, 승인 도메인, 콜백과

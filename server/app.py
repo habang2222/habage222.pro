@@ -25,6 +25,7 @@ from portal import PORTAL_SCHEMA, register_portal
 from host_desktop import HOST_DESKTOP_SCHEMA, register_host_desktop
 from remote_desktop import REMOTE_SCHEMA, register_remote_desktop
 from blog import BLOG_SCHEMA, register_blog
+from online_games import GAMES_SCHEMA, register_online_games
 
 PASSWORDS = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
 DUMMY_HASH = PASSWORDS.hash(secrets.token_urlsafe(32))
@@ -158,6 +159,7 @@ def create_app(config=None):
         conn.executescript(HOST_DESKTOP_SCHEMA)
         conn.executescript(REMOTE_SCHEMA)
         conn.executescript(BLOG_SCHEMA)
+        conn.executescript(GAMES_SCHEMA)
         # Existing accounts retain their IDs and data, but must prove email
         # ownership and complete the new profile before privileged services.
         columns = {row[1] for row in conn.execute('PRAGMA table_info(users)')}
@@ -652,6 +654,7 @@ def create_app(config=None):
     register_host_desktop(app, db, fail, payload, require_verified_user, rate_limit, admins)
     register_remote_desktop(app, db, csrf_token, require_verified_user, rate_limit, admins)
     register_blog(app, db, fail, payload, require_user, require_verified_user, admins)
+    register_online_games(app, db, fail, payload, rate_limit, secure)
 
     oauth = OAuth(app)
     google_id = app.config.get('GOOGLE_CLIENT_ID', os.getenv('GOOGLE_CLIENT_ID'))

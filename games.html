@@ -3,52 +3,97 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#8bdedc">
-  <title>보드게임 | habang222</title>
+  <meta name="theme-color" content="#102a2b">
+  <title>온라인 보드게임 | habang222</title>
   <link rel="stylesheet" href="portal.css?v=2">
   <link rel="stylesheet" href="community.css?v=7">
-  <link rel="stylesheet" href="games.css?v=1">
+  <link rel="stylesheet" href="games.css?v=2">
   <script src="community.js?v=9" defer></script>
-  <script src="games.js?v=1" type="module"></script>
+  <script src="games.js?v=2" type="module"></script>
 </head>
-<body>
+<body class="games-page">
   <main class="portal-shell games-shell">
-    <a class="back-link" href="./">← 홈</a>
-    <header class="portal-hero compact"><h1>보드게임</h1><p>한 화면에서 두 사람이 번갈아 플레이하세요.</p></header>
-    <nav class="game-picker" aria-label="게임 선택">
-      <button class="action" type="button" data-game="gomoku" aria-pressed="true">오목</button>
-      <button class="action" type="button" data-game="go" aria-pressed="false">바둑</button>
-      <button class="action" type="button" data-game="chess" aria-pressed="false">체스</button>
-      <button class="action" type="button" data-game="janggi" aria-pressed="false">장기</button>
-    </nav>
-    <section class="panel game-panel" aria-label="게임 화면">
-      <div class="game-controls">
-        <p id="game-status" role="status">게임을 불러오는 중입니다.</p>
-        <label id="game-size" hidden>바둑판
-          <select aria-label="바둑판 크기"><option value="19">19 × 19</option><option value="13">13 × 13</option><option value="9">9 × 9</option></select>
-        </label>
+    <header class="games-title">
+      <div><a href="./" class="game-back">← 홈</a><h1>온라인 보드게임</h1></div>
+      <p>오목 · 바둑 · 체스 · 장기</p>
+    </header>
+    <p id="game-message" class="game-message" role="status" hidden></p>
+    <section id="game-lobby" class="game-lobby" aria-label="대국 로비">
+      <div class="game-card">
+        <h2>방 만들기</h2>
+        <form id="room-create" class="game-form">
+          <fieldset class="game-picker">
+            <legend>게임</legend>
+            <label><input type="radio" name="mode" value="gomoku" checked><span>● 오목</span></label>
+            <label><input type="radio" name="mode" value="go"><span>◉ 바둑</span></label>
+            <label><input type="radio" name="mode" value="chess"><span>♞ 체스</span></label>
+            <label><input type="radio" name="mode" value="janggi"><span>車 장기</span></label>
+          </fieldset>
+          <label id="game-size" hidden>바둑판 크기
+            <select name="size"><option value="19">19 × 19</option><option value="13">13 × 13</option><option value="9">9 × 9</option></select>
+          </label>
+          <label>공개 여부<select name="visibility"><option value="public">공개 방 · 누구나 참가</option><option value="private">비공개 방 · 코드나 링크로 참가</option></select></label>
+          <button type="submit" class="game-button primary">방 만들기</button>
+        </form>
       </div>
-      <div id="game-board" class="game-board" aria-label="게임판"></div>
-      <div class="game-controls game-actions">
-        <button type="button" class="action" id="game-undo">한 수 되돌리기</button>
-        <button type="button" class="action" id="game-pass" hidden>한 수 쉬기</button>
-        <button type="button" class="action primary" id="game-score" hidden>계가 완료</button>
-        <button type="button" class="action" id="game-resume" hidden>계속 두기</button>
-        <button type="button" class="action" id="game-reset">새 게임</button>
+      <div class="game-card join-card">
+        <h2>초대 코드로 입장</h2>
+        <form id="room-join" class="game-form">
+          <label>초대 코드<input name="code" placeholder="8자리 코드" maxlength="8" required autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+          <button type="submit" class="game-button">방 열기</button>
+        </form>
       </div>
-      <p class="muted" id="game-hint"></p>
+      <section class="game-card public-card" aria-label="공개 방 목록">
+        <div class="game-row"><h2>공개 방</h2><button id="lobby-refresh" class="game-button" type="button">새로고침</button></div>
+        <div id="public-rooms" class="public-rooms"><p>공개 방을 불러오는 중입니다.</p></div>
+      </section>
     </section>
-    <dialog id="chess-promotion" class="panel">
-      <form method="dialog">
-        <h2>폰 승격</h2>
-        <div class="button-row">
-          <button class="action primary" value="q">퀸</button>
-          <button class="action" value="r">룩</button>
-          <button class="action" value="b">비숍</button>
-          <button class="action" value="n">나이트</button>
-          <button class="action" value="">취소</button>
+    <section id="game-room" hidden aria-label="대국 화면">
+      <div class="room-bar">
+        <button id="leave-room" type="button" class="game-button">← 대국 로비</button>
+        <p id="room-kind"></p>
+        <div class="room-invite"><code id="room-code"></code><button id="copy-room" type="button" class="game-button">초대 링크 복사</button></div>
+      </div>
+      <p id="room-connection" class="game-connection" role="status" hidden></p>
+      <div class="match-layout">
+        <div class="game-card play-card">
+          <div class="match-status">
+            <p id="game-status" role="status" aria-live="polite"></p>
+            <span id="game-role" class="game-badge"></span>
+          </div>
+          <div id="board-frame" class="board-frame">
+            <div id="game-board" class="game-board" aria-label="게임판"></div>
+            <canvas id="win-line" aria-hidden="true" hidden></canvas>
+          </div>
+          <div class="game-actions">
+            <button type="button" class="game-button primary" id="take-seat" hidden>대국 참가</button>
+            <button type="button" class="game-button" id="watch-match" hidden>관전하기</button>
+            <button type="button" class="game-button" id="game-pass" hidden>한 수 쉬기</button>
+            <button type="button" class="game-button primary" id="game-score" hidden>계가 동의</button>
+            <button type="button" class="game-button" id="game-resume" hidden>계속 두기</button>
+            <button type="button" class="game-button danger" id="game-resign" hidden>기권</button>
+            <button type="button" class="game-button primary" id="game-rematch" hidden>다시 대국</button>
+          </div>
+          <p class="game-hint" id="game-hint"></p>
         </div>
-      </form>
+        <aside class="match-sidebar">
+          <section class="game-card"><h2>대국자</h2><div class="game-players" id="game-players"></div><p class="game-hint" id="match-history"></p></section>
+          <section class="game-card" id="score-card" hidden><h2>바둑 계가</h2><p class="estimated-score" id="estimated-score"></p><p class="game-hint" id="score-votes"></p></section>
+          <section class="game-card"><h2>수순</h2><ol id="game-moves" class="game-moves"></ol><p id="no-moves" class="game-hint">첫 수를 기다리고 있습니다.</p></section>
+        </aside>
+      </div>
+    </section>
+    <dialog id="chess-promotion" class="game-card game-dialog">
+      <form method="dialog"><h2>폰 승격</h2><div class="game-actions">
+        <button class="game-button primary" value="q">퀸</button><button class="game-button" value="r">룩</button>
+        <button class="game-button" value="b">비숍</button><button class="game-button" value="n">나이트</button>
+        <button class="game-button" value="">취소</button>
+      </div></form>
+    </dialog>
+    <dialog id="confirm-resign" class="game-card game-dialog">
+      <form method="dialog"><h2>이번 대국을 기권할까요?</h2><p>상대의 승리로 기록됩니다.</p><div class="game-actions">
+        <button class="game-button" value="">계속 대국</button><button class="game-button danger" value="resign">기권</button>
+      </div></form>
     </dialog>
   </main>
   <footer class="portal-footer"><a href="./">habang222</a></footer>

@@ -8,6 +8,7 @@ export class Gomoku {
     this.turn = 'black';
     this.winner = null;
     this.last = null;
+    this.winLine = null;
     this.history = [];
   }
 
@@ -18,11 +19,14 @@ export class Gomoku {
     this.board[y][x] = color;
     this.last = {x, y};
     for (const [dx, dy] of [[1,0],[0,1],[1,1],[1,-1]]) {
-      let count = 1;
-      for (const direction of [-1,1]) {
-        for (let i = direction; this.board[y + i * dy]?.[x + i * dx] === color; i += direction) count++;
+      let from = 0, to = 0;
+      while (this.board[y + (from-1)*dy]?.[x + (from-1)*dx] === color) from--;
+      while (this.board[y + (to+1)*dy]?.[x + (to+1)*dx] === color) to++;
+      if (to - from + 1 >= 5) {
+        this.winner = color;
+        this.winLine = [{x:x+from*dx,y:y+from*dy},{x:x+to*dx,y:y+to*dy}];
+        break;
       }
-      if (count >= 5) this.winner = color;
     }
     if (!this.winner && this.history.length === 225) this.winner = 'draw';
     this.turn = color === 'black' ? 'white' : 'black';
@@ -36,6 +40,7 @@ export class Gomoku {
     this.turn = move.color;
     this.last = this.history.at(-1) || null;
     this.winner = null;
+    this.winLine = null;
     return true;
   }
 }
@@ -127,10 +132,11 @@ export class Go {
     }
   }
 
-  score() {
+  estimate() {
     const size = this.board.length, visited = new Set();
     const settled = this.board.map((row,y) => row.map((stone,x) => this.dead.has(y*size+x) ? null : stone));
     const points = {black:0, white:6.5};
+    const territory = {black:[], white:[]};
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const stone = settled[y][x];
@@ -138,11 +144,19 @@ export class Go {
         else if (!visited.has(y*size+x)) {
           const region = group(settled,x,y);
           for (const [cx,cy] of region.points) visited.add(cy*size+cx);
-          if (region.edges.size === 1) points[[...region.edges][0]] += region.points.length;
+          if (region.edges.size === 1) {
+            const [color] = region.edges;
+            points[color] += region.points.length;
+            territory[color].push(...region.points.map(([cx,cy]) => cy*size+cx));
+          }
         }
       }
     }
-    this.result = points;
+    return {points, territory};
+  }
+
+  score() {
+    this.result = this.estimate().points;
   }
 
   resume() {
