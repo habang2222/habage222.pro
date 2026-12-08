@@ -13,6 +13,54 @@
 .blog-attachments{padding-left:20px;overflow-wrap:anywhere}
 .blog-attachments li{padding:5px 0}
 .blog-hint{margin:0}
+.blog-drop-zone{
+  position:relative;
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:10px 14px;
+  padding:12px;
+  border:1px dashed #8faa9d;
+  border-radius:9px;
+  background:#f5faf7;
+}
+.blog-drop-zone.is-dragover{border-color:#245d4b;background:#dfeee5}
+.blog-drop-zone input{
+  position:absolute;
+  width:1px;
+  height:1px;
+  clip-path:inset(50%);
+}
+.blog-drop-zone label{
+  display:inline-flex;
+  padding:7px 13px;
+  border:1px solid #bdd2c4;
+  border-radius:8px;
+  background:white;
+  color:#245443;
+  cursor:pointer;
+}
+.blog-drop-zone input:focus-visible + label{outline:3px solid #3b8c73;outline-offset:3px}
+#blog-attach:disabled label{opacity:.55;cursor:default}
+#blog-file-summary{margin:10px 0 0}
+.blog-file-queue{
+  display:grid;
+  gap:6px;
+  margin:8px 0 0;
+  padding:0;
+  list-style:none;
+}
+.blog-file-queue li{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:4px 8px;
+  background:#f5faf7;
+  border-radius:8px;
+  overflow-wrap:anywhere;
+}
+.blog-file-queue button{flex:none}
 #blog-progress progress{width:100%;accent-color:#245d4b}
 #blog-keep label{display:flex;align-items:center;overflow-wrap:anywhere}
 #blog-form textarea{resize:vertical}

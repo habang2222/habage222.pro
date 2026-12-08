@@ -6,7 +6,10 @@
   const status = byId('blog-status'), more = byId('blog-more'), write = byId('blog-write');
   const cancel = byId('blog-cancel'), progress = byId('blog-progress');
   const progressBar = progress.querySelector('progress'), progressLabel = byId('blog-progress-label');
+  const attachments = byId('blog-attach'), picker = byId('blog-file-picker');
+  const dropZone = byId('blog-drop-zone'), queued = byId('blog-file-queue'), fileSummary = byId('blog-file-summary');
   const date = new Intl.DateTimeFormat('ko-KR', {dateStyle:'medium', timeStyle:'short'});
+  const queuedFiles = [];
   let session = window.habangSession, activePost = null, editPost = null, next = null;
   let requestVersion = 0, transfer = null;
 
@@ -57,6 +60,47 @@
     while (bytes >= 1024 && i < units.length - 1) { bytes /= 1024; i++; }
     return `${new Intl.NumberFormat('ko-KR', {maximumFractionDigits:1}).format(bytes)} ${units[i]}`;
   }
+  function renderFiles() {
+    queued.replaceChildren();
+    queued.hidden = queuedFiles.length === 0;
+    const bytes = queuedFiles.reduce((sum, file) => sum + file.size, 0);
+    fileSummary.textContent = queued.hidden ? '' : `첨부할 파일 ${queuedFiles.length}개 · ${fileSize(bytes)}`;
+    queuedFiles.forEach((file, index) => {
+      const item = node('li');
+      const name = node('span', file.name);
+      name.append(node('span', ' · ' + fileSize(file.size), 'muted'));
+      const remove = button('제거', () => {
+        queuedFiles.splice(index, 1);
+        renderFiles();
+        const buttons = queued.querySelectorAll('button');
+        (buttons[Math.min(index, buttons.length - 1)] || picker).focus();
+      }, 'text-button');
+      remove.setAttribute('aria-label', file.name + ' 제거');
+      item.append(name, remove);
+      queued.append(item);
+    });
+  }
+  function addFiles(files) {
+    if (transfer || !files.length) return;
+    for (const file of files) queuedFiles.push(file);
+    renderFiles();
+  }
+  picker.addEventListener('change', () => {
+    addFiles(picker.files);
+    picker.value = '';
+  });
+  dropZone.addEventListener('dragover', event => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = transfer ? 'none' : 'copy';
+    dropZone.classList.toggle('is-dragover', !transfer);
+  });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('is-dragover'));
+  dropZone.addEventListener('drop', event => {
+    event.preventDefault();
+    dropZone.classList.remove('is-dragover');
+    addFiles(event.dataTransfer.files);
+  });
   function renderPost() {
     const post = activePost;
     if (!post) return;
@@ -179,6 +223,8 @@
   }
   function closeEditor() {
     form.reset();
+    queuedFiles.length = 0;
+    renderFiles();
     editor.hidden = true;
     progress.hidden = true;
     editPost = null;
@@ -204,7 +250,7 @@
     event.preventDefault();
     if (transfer || !session?.user) return;
     const values = new FormData(form);
-    const files = [...form.elements.attachments.files];
+    const files = queuedFiles.slice();
     if (!values.get('title').trim() || (!values.get('body').trim() && !files.length && !values.getAll('keepFiles').length)) {
       message('제목을 쓰고 본문이나 파일을 추가해 주세요.', true);
       return;
@@ -214,15 +260,20 @@
     const uploads = [];
     const controller = new AbortController();
     const options = {signal:controller.signal, token:session.csrfToken};
-    transfer = {controller, publishing:false};
+    transfer = {controller, publishing:false, resetEditor:false};
     form.querySelectorAll('input,textarea,button[type=submit]').forEach(input => { input.disabled = true; });
+    attachments.disabled = true;
     cancel.textContent = '업로드 취소';
     message('');
     try {
       progress.hidden = !files.length;
       progressBar.value = 0;
-      for (const file of files) {
-        progressLabel.textContent = `${file.name} · ${fileSize(sent)} / ${fileSize(total)}`;
+      const showProgress = (file, index) => {
+        progressLabel.textContent = `${index + 1}/${files.length} · ${file.name} · ${fileSize(sent)} / ${fileSize(total)}`;
+        progressBar.value = total ? Math.floor(sent / total * 100) : 0;
+      };
+      for (const [index, file] of files.entries()) {
+        showProgress(file, index);
         const {id, chunkSize} = await api('/uploads', {...options, method:'POST',
           data:{name:file.name, size:file.size}});
         uploads.push(id);
@@ -230,12 +281,12 @@
           const end = Math.min(offset + chunkSize, file.size);
           await sendChunk(id, offset, end, file.slice(offset,end), options);
           sent += end - offset;
-          progressBar.value = Math.floor(sent / total * 100);
-          progressLabel.textContent = `${file.name} · ${fileSize(sent)} / ${fileSize(total)}`;
+          showProgress(file, index);
         }
       }
       transfer.publishing = true;
       cancel.disabled = true;
+      progressBar.value = 100;
       progressLabel.textContent = '글을 저장하고 있습니다…';
       const saved = await api(editPost ? '/posts/' + editPost.id : '/posts', {
         ...options, method:editPost ? 'PATCH' : 'POST',
@@ -250,17 +301,21 @@
       message(controller.signal.aborted ? '업로드를 취소했습니다.' : error.message, true);
       await Promise.allSettled(uploads.map(id => api('/uploads/' + id, {method:'DELETE', data:{}, token:options.token})));
     } finally {
+      if (transfer.resetEditor) closeEditor();
       transfer = null;
       progress.hidden = true;
       cancel.textContent = '취소';
       cancel.disabled = false;
       form.querySelectorAll('input,textarea,button[type=submit]').forEach(input => { input.disabled = false; });
+      attachments.disabled = false;
     }
   });
   window.addEventListener('habang:session', event => {
     if (session?.user?.id !== event.detail?.user?.id) {
-      if (transfer && !transfer.publishing) transfer.controller.abort();
-      else if (!transfer) closeEditor();
+      if (transfer) {
+        transfer.resetEditor = true;
+        if (!transfer.publishing) transfer.controller.abort();
+      } else closeEditor();
     }
     session = event.detail;
     refresh();
