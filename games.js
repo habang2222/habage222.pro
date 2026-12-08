@@ -1,4 +1,4 @@
-import {createVariantView} from './game-variants.js?v=4';
+import {createVariantView} from './game-variants.js?v=5';
 
 const byId = id => document.getElementById(id);
 const modeNames = {gomoku:'오목', go:'바둑', chess:'체스', janggi:'장기',

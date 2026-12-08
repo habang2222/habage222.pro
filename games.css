@@ -101,7 +101,7 @@
 .game-dialog::backdrop { background: #081819bd; }
 
 .board-frame { position: relative; width: min(100%,680px); margin: auto; }
-:is(.match-active,.match-viewport) .board-frame { width: min(100%,max(540px,calc(100dvh - 144px)),940px); }
+:is(.match-active,.match-viewport) .board-frame { width: min(100%,max(410px,calc(100dvh - 163px)),940px); }
 .game-board { display: grid; width: 100%; overflow: hidden; border-radius: 9px; background: #d0a668; box-shadow: 0 0 0 4px #10292a, 0 8px 20px #071d1a66; user-select: none; }
 .size-19 { grid-template-columns: repeat(19,1fr); }
 .size-15 { grid-template-columns: repeat(15,1fr); }
@@ -266,8 +266,11 @@
 .variant-table.meld-table { min-height: 128px; flex-wrap: wrap; align-items: start; align-content: start; justify-content: start; gap: 8px; }
 .meld-group { display: flex; flex-wrap: wrap; gap: 3px; padding: 6px; border: 1px solid #58917f; border-radius: 9px; background: #183b35; }
 .meld-group .game-token { width: clamp(29px,3.9vw,48px); height: clamp(40px,5.3vw,65px); font-size: clamp(15px,2.6vw,25px); }
+.race-arena { padding-block: clamp(9px,1.6vh,18px); }
+.race-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; }
+.race-toolbar .game-hint,.race-toolbar .game-actions { margin: 0; }
 .route-grid { max-width: 680px; margin: 12px auto; display: grid; grid-template-columns: repeat(6,minmax(0,1fr) var(--route-gap)) minmax(0,1fr); gap: 2px; --route-gap:clamp(9px,1.4vw,17px); }
-:is(.match-active,.match-viewport) .route-grid { max-width: min(max(540px,calc(100dvh - 203px)),860px); }
+:is(.match-active,.match-viewport) .route-grid { max-width: min(max(350px,calc(100dvh - 233px)),860px); }
 .route-square { display: grid; place-items: center; aspect-ratio: 1; min-width: 0; border: 1px solid #9fc5b1; border-radius: 5px; color: #143034; background: #b4d5be; padding: 0; }
 .route-square.goal-top { background: #ebacaa; }
 .route-square.goal-bottom { background: #83d0b0; }

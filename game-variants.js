@@ -145,16 +145,17 @@ export function createVariantView(root, play) {
   }
   function renderRace(arena) {
     const barrierCounts = state.barriers.map((count,index) => `${racers[index]} ${count}개`).join(' · ');
-    const status = element('p','game-hint','남은 장벽 · '+barrierCounts);
-    arena.append(status);
+    const toolbar = element('div','race-toolbar');
+    toolbar.append(element('p','game-hint','남은 장벽 · '+barrierCounts));
     if (side !== null) {
       const tools = element('div','game-actions');
       tools.append(button('말 이동',() => { wallMode = false; draw(); },!active,
         wallMode ? 'game-button' : 'game-button primary'));
       tools.append(button('장벽 놓기',() => { wallMode = true; draw(); },!active || !state.barriers[side],
         wallMode ? 'game-button primary' : 'game-button'));
-      arena.append(tools);
+      toolbar.append(tools);
     }
+    arena.append(toolbar);
     const grid = element('div','route-grid');
     grid.setAttribute('aria-label','쿼리도 7×7 게임판');
     const walls = new Set(state.walls.map(pair => pair.join(',')));
