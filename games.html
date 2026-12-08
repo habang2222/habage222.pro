@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="community.css?v=7">
   <link rel="stylesheet" href="games.css?v=7">
   <script src="community.js?v=9" defer></script>
-  <script src="games.js?v=9" type="module"></script>
+  <script src="games.js?v=10" type="module"></script>
 </head>
 <body class="games-page">
   <main class="portal-shell games-shell">
@@ -33,9 +33,6 @@
             <label><input type="radio" name="mode" value="number-meld"><span>▦ 루미큐브</span></label>
           </fieldset>
           <label>방 이름<input name="name" maxlength="40"></label>
-          <label id="game-capacity">참가 인원
-            <select name="capacity"><option value="2">2명</option><option value="3">3명</option></select>
-          </label>
           <label id="game-size" hidden>바둑판 크기
             <select name="size"><option value="19">19 × 19</option><option value="13">13 × 13</option><option value="9">9 × 9</option></select>
           </label>
@@ -78,6 +75,7 @@
           </div>
           <div id="variant-play" hidden></div>
           <div class="game-actions">
+            <button type="button" class="game-button primary" id="game-start" hidden>게임 시작</button>
             <button type="button" class="game-button primary" id="take-seat" hidden>대국 참가</button>
             <button type="button" class="game-button" id="watch-match" hidden>관전하기</button>
             <button type="button" class="game-button" id="game-pass" hidden>한 수 쉬기</button>

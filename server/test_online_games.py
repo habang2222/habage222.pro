@@ -28,6 +28,7 @@ class OnlineGamesTests(unittest.TestCase):
         return client.post(path,base_url=self.url,json=data,headers={'Origin':self.url,'X-CSRF-Token':token})
 
     def setup_room(self, mode, size, public, **data):
+        data.setdefault('capacity',2)
         created = self.post(self.a,'/api/games/rooms',dict(mode=mode,size=size,public=public,**data))
         self.assertEqual(created.status_code,201,created.json)
         return '/api/games/rooms/' + created.json['code'], created.json
@@ -237,3 +238,87 @@ class OnlineGamesTests(unittest.TestCase):
         self.assertTrue(apply(state,0,{'play':'card','card':0}))
         self.assertEqual(state['turn'],2)
         self.assertEqual(len(state['hands'][2]),third+2)
+
+    def flexible_room(self, mode, size):
+        created = self.post(self.a,'/api/games/rooms',dict(mode=mode,size=size,public=True))
+        self.assertEqual(created.status_code,201,created.json)
+        self.assertTrue(created.json['flexible'])
+        self.assertFalse(created.json['ready'])
+        return '/api/games/rooms/'+created.json['code']
+
+    def start_round(self, player, path):
+        version = self.get(player,path).json['version']
+        return self.post(player,path+'/start',dict(version=version))
+
+    def test_manual_card_start_admits_late_player_only_at_round_boundary(self):
+        path = self.flexible_room('color-rush',0)
+        self.assertEqual(self.start_round(self.a,path).status_code,409)
+        self.post(self.b,path+'/join',{})
+        self.assertFalse(self.get(self.b,path).json['ready'])
+        self.assertEqual(self.start_round(self.b,path).status_code,403)
+        first = self.start_round(self.a,path).json
+        self.assertEqual((first['capacity'],first['playSeats']), (4,[0,1]))
+        self.assertEqual(first['position']['counts'],[7,7])
+        self.assertEqual(self.start_round(self.a,path).status_code,409)
+        entry = self.post(self.spectator,path+'/join',{}).json
+        self.assertEqual(entry['seat'],2)
+        self.assertIsNone(entry['side'])
+        self.assertEqual(entry['position']['hand'],[])
+        self.assertEqual(self.act(self.spectator,path,'variant',play='draw').status_code,403)
+        self.assertEqual(self.get(self.spectator,path+'/sync').json['online'],7)
+        result = self.act(self.b,path,'resign').json
+        self.assertEqual((result['totals'][0],result['losses'][1],result['losses'][2]), (1,1,0))
+        second = self.start_round(self.a,path).json
+        self.assertEqual((second['round'],second['playSeats']), (2,[1,2,0]))
+        waiting = self.get(self.spectator,path).json
+        self.assertEqual(waiting['side'],1)
+        self.assertEqual(len(waiting['position']['hand']),7)
+        self.assertEqual(self.act(self.b,path,'variant',play='draw').status_code,200)
+        self.assertEqual(self.act(self.spectator,path,'variant',play='draw').status_code,200)
+
+    def test_full_two_player_room_rotates_waiting_players_into_the_next_round(self):
+        path = self.flexible_room('go',9)
+        self.post(self.b,path+'/join',{})
+        self.assertEqual(self.start_round(self.a,path).json['playSeats'],[0,1])
+        waiting = self.post(self.spectator,path+'/join',{}).json
+        self.assertIsNone(waiting['side'])
+        self.assertTrue(waiting['canJoin'])
+        self.assertEqual(self.act(self.b,path,'resign').status_code,200)
+        second = self.start_round(self.a,path).json
+        self.assertCountEqual(second['playSeats'],[0,2])
+        self.assertIsNone(self.get(self.b,path).json['side'])
+        self.assertEqual(self.act(self.spectator,path,'move',x=4,y=4).status_code,200)
+        self.assertEqual(self.act(self.spectator,path,'resign').status_code,200)
+        self.assertCountEqual(self.start_round(self.a,path).json['playSeats'],[0,1])
+
+    def test_banning_a_waiting_member_keeps_current_round_and_leaving_releases_queue_slot(self):
+        path = self.flexible_room('gomoku',15)
+        self.post(self.b,path+'/join',{})
+        self.start_round(self.a,path)
+        moved = self.act(self.a,path,'move',x=3,y=3).json
+        registered = self.post(self.spectator,path+'/join',{}).json
+        self.assertEqual(registered['seat'],2)
+        removed = self.post(self.a,path+'/ban',dict(seat=2,version=registered['version'])).json
+        self.assertEqual((removed['round'],removed['playSeats']), (moved['round'],moved['playSeats']))
+        self.assertEqual(removed['position']['board'][3][3],'black')
+        self.assertEqual(self.post(self.spectator,path+'/join',{}).status_code,403)
+        another = self.app.test_client()
+        self.get(another,'/api/games/lobby')
+        self.assertEqual(self.post(another,path+'/join',{}).json['seat'],2)
+        self.assertEqual(self.post(another,path+'/presence',dict(leave=True)).status_code,204)
+        self.assertEqual(self.get(self.a,path).json['count'],2)
+        self.assertIsNone(self.get(another,path).json['seat'])
+
+    def test_start_skips_offline_members_and_respects_maximum_for_mode(self):
+        path = self.flexible_room('gomoku',15)
+        self.post(self.b,path+'/join',{})
+        self.assertEqual(self.post(self.b,path+'/presence',dict(leave=True)).status_code,204)
+        self.assertEqual(self.start_round(self.a,path).status_code,409)
+        guests = [self.app.test_client() for _ in range(4)]
+        for guest in guests:
+            self.get(guest,'/api/games/lobby')
+            self.assertEqual(self.post(guest,path+'/join',{}).status_code,200)
+        match = self.start_round(self.a,path).json
+        self.assertEqual(match['playSeats'],[0,1,2])
+        self.assertEqual(match['position']['colors'],['black','white','coral'])
+        self.assertIsNone(self.get(guests[2],path).json['side'])
