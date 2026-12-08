@@ -1,0 +1,19 @@
+.blog-header{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.blog-header p{margin:0;color:#55736a}
+.blog-header #blog-write{flex:none}
+.blog-list{display:grid;gap:14px;margin-bottom:20px}
+.blog-list .panel{margin:0;padding:22px 24px}
+.blog-list h2,.blog-post-title{overflow-wrap:anywhere}
+.blog-list h2{margin:3px 0 8px;font-size:23px}
+.blog-list h2 a{text-decoration:none}
+.blog-list h2 a:hover{text-decoration:underline}
+.blog-body,.blog-excerpt{white-space:pre-wrap;overflow-wrap:anywhere}
+.blog-body{margin:24px 0}
+.blog-meta{margin:0;font-size:14px;color:#547368;overflow-wrap:anywhere}
+.blog-attachments{padding-left:20px;overflow-wrap:anywhere}
+.blog-attachments li{padding:5px 0}
+.blog-hint{margin:0}
+#blog-progress progress{width:100%;accent-color:#245d4b}
+#blog-keep label{display:flex;align-items:center;overflow-wrap:anywhere}
+#blog-form textarea{resize:vertical}
+@media(max-width:550px){.blog-header{align-items:flex-start;flex-direction:column}.blog-list .panel{padding:18px}}

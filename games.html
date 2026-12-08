@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#8bdedc">
+  <title>보드게임 | habang222</title>
+  <link rel="stylesheet" href="portal.css?v=2">
+  <link rel="stylesheet" href="community.css?v=7">
+  <link rel="stylesheet" href="games.css?v=1">
+  <script src="community.js?v=9" defer></script>
+  <script src="games.js?v=1" type="module"></script>
+</head>
+<body>
+  <main class="portal-shell games-shell">
+    <a class="back-link" href="./">← 홈</a>
+    <header class="portal-hero compact"><h1>보드게임</h1><p>한 화면에서 두 사람이 번갈아 플레이하세요.</p></header>
+    <nav class="game-picker" aria-label="게임 선택">
+      <button class="action" type="button" data-game="gomoku" aria-pressed="true">오목</button>
+      <button class="action" type="button" data-game="go" aria-pressed="false">바둑</button>
+      <button class="action" type="button" data-game="chess" aria-pressed="false">체스</button>
+      <button class="action" type="button" data-game="janggi" aria-pressed="false">장기</button>
+    </nav>
+    <section class="panel game-panel" aria-label="게임 화면">
+      <div class="game-controls">
+        <p id="game-status" role="status">게임을 불러오는 중입니다.</p>
+        <label id="game-size" hidden>바둑판
+          <select aria-label="바둑판 크기"><option value="19">19 × 19</option><option value="13">13 × 13</option><option value="9">9 × 9</option></select>
+        </label>
+      </div>
+      <div id="game-board" class="game-board" aria-label="게임판"></div>
+      <div class="game-controls game-actions">
+        <button type="button" class="action" id="game-undo">한 수 되돌리기</button>
+        <button type="button" class="action" id="game-pass" hidden>한 수 쉬기</button>
+        <button type="button" class="action primary" id="game-score" hidden>계가 완료</button>
+        <button type="button" class="action" id="game-resume" hidden>계속 두기</button>
+        <button type="button" class="action" id="game-reset">새 게임</button>
+      </div>
+      <p class="muted" id="game-hint"></p>
+    </section>
+    <dialog id="chess-promotion" class="panel">
+      <form method="dialog">
+        <h2>폰 승격</h2>
+        <div class="button-row">
+          <button class="action primary" value="q">퀸</button>
+          <button class="action" value="r">룩</button>
+          <button class="action" value="b">비숍</button>
+          <button class="action" value="n">나이트</button>
+          <button class="action" value="">취소</button>
+        </div>
+      </form>
+    </dialog>
+  </main>
+  <footer class="portal-footer"><a href="./">habang222</a></footer>
+</body>
+</html>

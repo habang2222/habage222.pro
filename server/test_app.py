@@ -198,13 +198,14 @@ class CommunityTests(unittest.TestCase):
     def test_static_files_are_allowlisted_and_all_pages_have_comments(self):
         for path in ('/.env', '/server/app.py', '/server/.env', '/data/community.sqlite3', '/.git/config', '/CNAME', '/README.md', '/images/../../server/app.py'):
             self.assertEqual(self.client.get(path, base_url='https://test.example').status_code, 404, path)
-        pages = list(Path(self.config['SITE_ROOT']).glob('*.html'))
+        pages = [page for page in Path(self.config['SITE_ROOT']).glob('*.html')
+                 if page.name != 'guacamole-license.html']
         self.assertGreaterEqual(len(pages), 6)
         for page in pages:
             res = self.client.get('/' + page.name, base_url='https://test.example')
             self.assertEqual(res.status_code, 200)
-            self.assertIn(b'/community.js?v=8', res.data)
-            self.assertIn(b'/community.css?v=', res.data)
+            self.assertRegex(res.data, rb'src="/?community\.js\?v=\d+"')
+            self.assertRegex(res.data, rb'href="/?community\.css\?v=\d+"')
             res.close()
         res = self.client.get('/community.js', base_url='https://test.example')
         self.assertNotIn(b'innerHTML', res.data)

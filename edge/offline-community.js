@@ -12,6 +12,8 @@
   for (const [label, href, className] of [
     ['API 키', 'api.html', 'hb-link'],
     ['서버 대여', 'servers.html', 'hb-link'],
+    ['자료 블로그', 'blog.html', 'hb-link'],
+    ['보드게임', 'games.html', 'hb-link'],
     ['Kali 원격', 'host-desktop.html', 'hb-link'],
     ['고객지원', 'support.html', 'hb-link'],
   ]) {

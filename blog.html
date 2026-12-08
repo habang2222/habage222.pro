@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#8bdedc">
+  <title>자료 블로그 | habang222</title>
+  <link rel="stylesheet" href="portal.css?v=2">
+  <link rel="stylesheet" href="community.css?v=7">
+  <link rel="stylesheet" href="blog.css?v=1">
+  <script src="community.js?v=9" defer></script>
+  <script src="blog.js?v=1" defer></script>
+</head>
+<body>
+  <main class="portal-shell">
+    <a class="back-link" href="./">← 홈</a>
+    <header class="portal-hero compact blog-header">
+      <div><h1>자료 블로그</h1><p>글을 쓰고 파일을 공유하세요.</p></div>
+      <button id="blog-write" class="action primary" type="button" hidden>글 쓰기</button>
+    </header>
+    <p id="blog-status" class="notice" role="status" hidden></p>
+    <section id="blog-editor" class="panel" hidden>
+      <h2 id="blog-editor-title">새 글</h2>
+      <form id="blog-form" class="form-grid">
+        <label class="wide">제목<input name="title" required maxlength="140"></label>
+        <label class="wide">본문<textarea name="body" rows="7" maxlength="2800"></textarea></label>
+        <fieldset id="blog-keep" class="wide" hidden><legend>남길 첨부 파일</legend><div></div></fieldset>
+        <label class="wide">파일 첨부<input name="attachments" type="file" multiple></label>
+        <p class="wide muted blog-hint">파일은 서버에 나눠서 전송됩니다. 저장이 끝날 때까지 이 페이지를 열어 두세요.</p>
+        <div class="wide" id="blog-progress" hidden><progress aria-label="파일 업로드 진행률" max="100" value="0"></progress><p class="muted" id="blog-progress-label"></p></div>
+        <div class="button-row wide">
+          <button type="submit" class="action primary">글 저장</button>
+          <button type="button" id="blog-cancel" class="action">취소</button>
+        </div>
+      </form>
+    </section>
+    <article id="blog-post" class="panel" hidden></article>
+    <section id="blog-feed" aria-label="글 목록">
+      <div id="blog-list" class="blog-list"></div>
+      <button id="blog-more" class="action" type="button" hidden>글 더 보기</button>
+    </section>
+  </main>
+  <footer class="portal-footer"><a href="./">habang222</a></footer>
+</body>
+</html>

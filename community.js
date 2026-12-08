@@ -44,12 +44,15 @@
   toolbar.setAttribute('aria-label', '회원 메뉴');
   const account = el('span', 'hb-account');
   const homeLink = el('a', 'hb-header-brand', 'habang222'); homeLink.href = '/';
+  const blogLink = el('a', 'hb-link', '자료 블로그'); blogLink.href = '/blog.html';
+  const gamesLink = el('a', 'hb-link', '보드게임'); gamesLink.href = '/games.html';
   const apiLink = el('a', 'hb-link', 'API 키'); apiLink.href = '/api.html';
   const rentalsLink = el('a', 'hb-link', '서버 대여'); rentalsLink.href = '/servers.html';
   const desktopLink = el('a', 'hb-link', 'Kali 원격'); desktopLink.href = '/host-desktop.html'; desktopLink.hidden = true;
   const supportLink = el('a', 'hb-link', '고객지원'); supportLink.href = '/support.html';
   const adminLink = el('a', 'hb-link', '관리자'); adminLink.href = '/admin.html'; adminLink.hidden = true;
-  for (const link of [apiLink, rentalsLink, desktopLink, supportLink, adminLink]) {
+  const serviceLinks = [blogLink, gamesLink, apiLink, rentalsLink, desktopLink, supportLink, adminLink];
+  for (const link of serviceLinks) {
     if (link.getAttribute('href') === page) link.setAttribute('aria-current', 'page');
   }
   toolbar.append(homeLink, account);
@@ -61,7 +64,7 @@
   const menuClose = button('닫기 ×', () => menu.close(), 'hb-link');
   menuHeading.append(menuTitle, menuClose);
   const menuLinks = el('nav', 'hb-menu-links'); menuLinks.setAttribute('aria-label', '서비스 메뉴');
-  menuLinks.append(apiLink, rentalsLink, desktopLink, supportLink, adminLink);
+  menuLinks.append(...serviceLinks);
   menuLinks.addEventListener('click', event => { if (event.target.closest('a[href]')) menu.close(); });
   menu.append(menuHeading, menuLinks);
   const menuButton = button('☰', () => { menu.showModal(); menuButton.setAttribute('aria-expanded', 'true'); }, 'hb-menu-toggle');

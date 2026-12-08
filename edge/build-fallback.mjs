@@ -16,7 +16,7 @@ function assetVersion(name) {
 }
 for (const entry of fs.readdirSync(source, {withFileTypes: true})) {
   if (!entry.isFile() || !/\.(?:html|css|js)$/.test(entry.name)) continue;
-  if (['community.js', 'portal.js', 'support.js', 'host-desktop.js', 'remote-desktop.js'].includes(entry.name)) continue;
+  if (['community.js', 'portal.js', 'support.js', 'host-desktop.js', 'remote-desktop.js', 'blog.js'].includes(entry.name)) continue;
   const input = path.join(source, entry.name);
   const output = path.join(destination, entry.name);
   if (!entry.name.endsWith('.html')) {
@@ -24,6 +24,9 @@ for (const entry of fs.readdirSync(source, {withFileTypes: true})) {
     continue;
   }
   let html = fs.readFileSync(input, 'utf8');
+  if (entry.name === 'blog.html') {
+    html = html.replace(/^  <script src="blog\.js[^"]*" defer><\/script>\r?\n/m, '');
+  }
   html = html.replace(/<\/head>/i, style + '</head>');
   if (entry.name === 'index.html') {
     html = html.replace(/\bsrc="(\/?)((?:links|home)\.js)(?:\?[^"]*)?"/gi,
