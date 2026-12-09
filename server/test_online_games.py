@@ -2,6 +2,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from copy import deepcopy
 from pathlib import Path
 
 from app import create_app
@@ -132,7 +133,7 @@ class OnlineGamesTests(unittest.TestCase):
                 self.assertEqual(self.act(self.a,path,'variant',play='draw').json['position']['counts'][0],len(before['hand'])+1)
 
     def test_new_rules_reject_blocked_route_and_invalid_number_groups(self):
-        race = start('route-race')
+        race = start('route-race',size=7)
         race['walls'] = [[2,3],[3,4]]
         self.assertFalse(apply(race,0,{'play':'wall','from':3,'to':10}))
         tiles = start('number-meld')
@@ -322,3 +323,71 @@ class OnlineGamesTests(unittest.TestCase):
         self.assertEqual(match['playSeats'],[0,1,2])
         self.assertEqual(match['position']['colors'],['black','white','coral'])
         self.assertIsNone(self.get(guests[2],path).json['side'])
+
+    def test_four_player_route_uses_nine_cells_and_blocks_two_edges(self):
+        path = self.flexible_room('route-race',9)
+        fourth = self.app.test_client()
+        self.get(fourth,'/api/games/lobby')
+        for guest in (self.b,self.spectator,fourth):
+            self.assertEqual(self.post(guest,path+'/join',{}).status_code,200)
+        started = self.start_round(self.a,path).json
+        self.assertEqual(started['playSeats'],[0,1,2,3])
+        self.assertEqual(started['position']['boardSize'],9)
+        self.assertEqual(started['position']['pawns'],[4,76,36,44])
+        wall = self.act(self.a,path,'variant',play='wall',row=0,column=3,direction='horizontal').json['position']
+        self.assertEqual(wall['walls'],[[3,12],[4,13]])
+        self.assertEqual(wall['fences'],[[0,3,'horizontal']])
+        self.assertEqual(wall['barriers'],[3,4,4,4])
+        for row,column,direction in [(0,3,'vertical'),(0,4,'horizontal'),(8,3,'horizontal')]:
+            blocked = self.act(self.b,path,'variant',play='wall',row=row,column=column,direction=direction)
+            self.assertEqual(blocked.status_code,422)
+        for guest, destination in [(self.b,67),(self.spectator,37),(fourth,43)]:
+            self.assertEqual(self.act(guest,path,'variant',play='step',to=destination).status_code,200)
+        self.assertEqual(self.act(self.a,path,'variant',play='step',to=13).status_code,422)
+
+    def test_two_segment_wall_preserves_a_path_for_all_four_players(self):
+        race = start('route-race',4)
+        wall = dict(play='wall',row=0,direction='vertical')
+        self.assertTrue(apply(race,0,wall | dict(column=2)))
+        self.assertTrue(apply(race,1,wall | dict(column=4)))
+        self.assertFalse(apply(race,2,wall | dict(direction='horizontal',column=3)))
+        self.assertEqual(race['barriers'],[3,3,4,4])
+        self.assertEqual(len(race['walls']),4)
+
+    def test_tile_table_can_split_and_extend_groups_atomically(self):
+        state = start('number-meld')
+        state['opened'][0] = True
+        state['groups'] = [[['jade',rank] for rank in range(1,7)]]
+        state['hands'][0] = [['gold',3],['coral',3],['jade',7],['indigo',3],['jade',11],['jade',12],[None,'*']]
+        def table(index):
+            return dict(source='table',group=0,index=index)
+        def hand(index):
+            return dict(source='hand',index=index)
+        split = [[table(index) for index in range(3)], [table(index) for index in range(3,6)]+[hand(2)],
+                 [hand(0),hand(1),hand(3)]]
+        original = deepcopy(state)
+        self.assertFalse(apply(state,0,dict(play='layout',layout=split[1:])))
+        duplicated = [[table(0),table(0),table(2)],*split[1:]]
+        self.assertFalse(apply(state,0,dict(play='layout',layout=duplicated)))
+        self.assertEqual(state,original)
+        self.assertTrue(apply(state,0,dict(play='layout',layout=split)))
+        self.assertEqual(state['groups'][0],[['jade',1],['jade',2],['jade',3]])
+        self.assertEqual(state['groups'][1][-1],['jade',7])
+        self.assertEqual(state['hands'][0],[['jade',11],['jade',12],[None,'*']])
+
+    def test_multiple_opening_groups_and_star_edge_rule(self):
+        state = start('number-meld')
+        state['groups'] = [[['gold',8],['gold',9],['gold',10]]]
+        state['hands'][0] = [[color,rank] for color in ('jade','coral') for rank in (3,4,5)]
+        state['hands'][0].append([None,'*'])
+        refs = [dict(source='hand',index=index) for index in range(6)]
+        self.assertFalse(apply(state,0,dict(play='layout',layout=[refs[:3]])))
+        self.assertTrue(apply(state,0,dict(play='layout',layout=[refs[:3],refs[3:]])))
+        self.assertEqual(len(state['groups']),3)
+        self.assertEqual(state['hands'][0],[[None,'*']])
+        state['turn'] = 0
+        state['hands'][0] = [['jade',10],['jade',12],[None,'*']]
+        self.assertFalse(apply(state,0,dict(play='meld',cards=[0,1,2])))
+        state['hands'][0][0] = ['jade',11]
+        self.assertTrue(apply(state,0,dict(play='meld',cards=[0,1,2])))
+        self.assertEqual(state['groups'][-1],[[None,'*'],['jade',11],['jade',12]])

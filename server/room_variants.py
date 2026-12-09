@@ -1,19 +1,23 @@
-"""Rules for the site's two-player card, route and number games."""
+"""Rules for the site's card, route and number games."""
 from collections import deque
 from secrets import SystemRandom
 
 
-VARIANTS = {'color-rush': 0, 'route-race': 7, 'number-meld': 0}
+ROUTE_SIZE = 9
+LEGACY_ROUTE_SIZE = 7
+VARIANTS = {'color-rush': 0, 'route-race': ROUTE_SIZE, 'number-meld': 0}
 COLORS = ('coral', 'gold', 'jade', 'indigo')
 PLAYER_COLORS = ('jade-side', 'coral-side', 'gold-side', 'indigo-side')
-GOALS = (range(42,49), range(7), range(6,49,7), range(0,49,7))
 RANDOM = SystemRandom()
 
 
-def start(mode, capacity=2):
+def start(mode, capacity=2, size=None):
     state = dict(turn=0, result=None, variant=mode, out=[])
     if mode == 'route-race':
-        return state | dict(pawns=[3,45,21,27][:capacity], walls=[],
+        size = size or ROUTE_SIZE
+        middle = size//2
+        pawns = [middle,size*(size-1)+middle,middle*size,middle*size+size-1]
+        return state | dict(pawns=pawns[:capacity], boardSize=size, walls=[], fences=[],
                             barriers=[6 if capacity == 2 else 4]*capacity)
     if mode == 'color-rush':
         deck = [[color, str(rank)] for color in COLORS for rank in range(8) for _ in range(2)]
@@ -23,6 +27,7 @@ def start(mode, capacity=2):
         amount = 7
     else:
         deck = [[color, rank] for color in COLORS for rank in range(1, 13) for _ in range(2)]
+        deck += [[None,'*'],[None,'*']]
         state.update(groups=[], opened=[False]*capacity, passes=0)
         amount = 12
     RANDOM.shuffle(deck)
@@ -30,12 +35,12 @@ def start(mode, capacity=2):
                         deck=deck[capacity*amount:])
 
 
-def neighbors(cell):
-    row, column = divmod(cell, 7)
+def neighbors(cell, size):
+    row, column = divmod(cell,size)
     for delta in (-1, 1):
-        if 0 <= row+delta < 7:
-            yield cell+7*delta
-        if 0 <= column+delta < 7:
+        if 0 <= row+delta < size:
+            yield cell+size*delta
+        if 0 <= column+delta < size:
             yield cell+delta
 
 
@@ -43,62 +48,92 @@ def edge(cell, target):
     return min(cell, target), max(cell, target)
 
 
-def has_route(start_cell, goal, walls):
+def route_goals(size):
+    return (range(size*(size-1),size*size),range(size),
+            range(size-1,size*size,size),range(0,size*size,size))
+
+
+def has_route(start_cell, goal, walls, size):
     queue = deque([start_cell])
     seen = {start_cell}
     while queue:
         cell = queue.popleft()
         if cell in goal:
             return True
-        for target in neighbors(cell):
+        for target in neighbors(cell,size):
             if target not in seen and edge(cell, target) not in walls:
                 seen.add(target)
                 queue.append(target)
     return False
 
 
-def race_steps(pawns, side, walls, out):
+def race_steps(pawns, side, walls, out, size):
     cell = pawns[side]
     occupied = {pawn for index, pawn in enumerate(pawns) if index not in out}
     candidates = set()
-    for target in neighbors(cell):
+    for target in neighbors(cell,size):
         if edge(cell, target) in walls:
             continue
         if target not in occupied:
             candidates.add(target)
         else:
             beyond = 2*target-cell
-            if beyond in neighbors(target) and beyond not in occupied and edge(target,beyond) not in walls:
+            if beyond in neighbors(target,size) and beyond not in occupied and edge(target,beyond) not in walls:
                 candidates.add(beyond)
             else:
-                candidates.update(other for other in neighbors(target)
+                candidates.update(other for other in neighbors(target,size)
                                   if other not in occupied and edge(target,other) not in walls)
     return sorted(candidates)
 
 
-def race(state, side, data):
-    begin, target = data.get('from'), data.get('to')
-    if type(target) is not int or not 0 <= target < 49:
+def valid_cell(cell, size):
+    return type(cell) is int and 0 <= cell < size*size
+
+
+def race_wall(state, side, data, walls, size, goals):
+    if not state['barriers'][side]:
         return False
-    walls = {tuple(wall) for wall in state['walls']}
-    if data.get('play') == 'step':
-        if target not in race_steps(state['pawns'], side, walls, state.get('out',[])):
+    if size == LEGACY_ROUTE_SIZE:
+        begin,target = data.get('from'),data.get('to')
+        if not valid_cell(begin,size) or not valid_cell(target,size) or target not in neighbors(begin,size):
             return False
-        state['pawns'][side] = target
-        if target in GOALS[side]:
-            state['result'] = dict(winner=side, reason='goal')
-        return True
-    if (data.get('play') != 'wall' or type(begin) is not int or not 0 <= begin < 49
-            or target not in neighbors(begin) or not state['barriers'][side]):
+        segments = (edge(begin,target),)
+    else:
+        row,column,direction = data.get('row'),data.get('column'),data.get('direction')
+        if (type(row) is not int or type(column) is not int or not 0 <= row < size-1
+                or not 0 <= column < size-1 or direction not in ('horizontal','vertical')):
+            return False
+        if any(fence[:2] == [row,column] for fence in state['fences']):
+            return False
+        anchor = row*size+column
+        stride, adjoining = (size,1) if direction == 'horizontal' else (1,size)
+        segments = ((anchor,anchor+stride),(anchor+adjoining,anchor+adjoining+stride))
+    if any(segment in walls for segment in segments):
         return False
-    barrier = edge(begin, target)
-    if barrier in walls:
+    walls.update(segments)
+    if not all(has_route(state['pawns'][index],goals[index],walls,size) for index in active_sides(state)):
         return False
-    walls.add(barrier)
-    if not all(has_route(state['pawns'][index], GOALS[index], walls) for index in active_sides(state)):
-        return False
-    state['walls'].append(list(barrier))
+    state['walls'].extend(map(list,segments))
+    if size != LEGACY_ROUTE_SIZE:
+        state['fences'].append([row,column,direction])
     state['barriers'][side] -= 1
+    return True
+
+
+def race(state, side, data):
+    size = state.get('boardSize',LEGACY_ROUTE_SIZE)
+    goals = route_goals(size)
+    walls = {tuple(wall) for wall in state['walls']}
+    if data.get('play') == 'wall':
+        return race_wall(state,side,data,walls,size,goals)
+    target = data.get('to')
+    if data.get('play') != 'step' or not valid_cell(target,size):
+        return False
+    if target not in race_steps(state['pawns'],side,walls,state.get('out',[]),size):
+        return False
+    state['pawns'][side] = target
+    if target in goals[side]:
+        state['result'] = dict(winner=side,reason='goal')
     return True
 
 
@@ -139,13 +174,86 @@ def color_rush(state, side, data):
 def ordered_group(tiles):
     if len(tiles) < 3:
         return None
-    ranks = sorted(tile[1] for tile in tiles)
-    colors = {tile[0] for tile in tiles}
-    if ranks[0] == ranks[-1] and len(colors) == len(tiles):
+    numbered = [tile for tile in tiles if tile[0] is not None]
+    stars = len(tiles)-len(numbered)
+    if stars > 1:
+        return None
+    ranks = sorted(tile[1] for tile in numbered)
+    colors = {tile[0] for tile in numbered}
+    if not stars and ranks[0] == ranks[-1] and len(colors) == len(tiles):
         return sorted(tiles)
     if len(colors) == 1 and ranks == list(range(ranks[0], ranks[-1]+1)):
-        return sorted(tiles, key=lambda tile: tile[1])
+        ordered = sorted(numbered,key=lambda tile:tile[1])
+        if not stars:
+            return ordered
+        if ranks[-1] < 12:
+            return ordered+[[None,'*']]
+        if ranks[0] > 1:
+            return [[None,'*']]+ordered
     return None
+
+
+def tile_points(tiles, star=0):
+    return sum(value if color else star for color,value in tiles)
+
+
+def commit_groups(state, side, groups, used_cards):
+    for index in sorted(used_cards,reverse=True):
+        state['hands'][side].pop(index)
+    state['groups'] = groups
+    state['opened'][side] = True
+    state['passes'] = 0
+
+
+def rearrange_numbers(state, side, layout):
+    groups = state['groups']
+    hand = state['hands'][side]
+    opened = state['opened'][side]
+    if not isinstance(layout,list) or not 1 <= len(layout) <= 32:
+        return False
+    used_cards, used_table = set(), set()
+    formed = []
+    for refs in layout:
+        if not isinstance(refs,list) or not 3 <= len(refs) <= 12:
+            return False
+        tiles = []
+        for ref in refs:
+            if not isinstance(ref,dict):
+                return False
+            index = ref.get('index')
+            if type(index) is not int or index < 0:
+                return False
+            if ref.get('source') == 'hand':
+                if index >= len(hand) or index in used_cards:
+                    return False
+                used_cards.add(index)
+                tiles.append(hand[index])
+            elif ref.get('source') == 'table' and opened:
+                group = ref.get('group')
+                if type(group) is not int or not 0 <= group < len(groups) or index >= len(groups[group]):
+                    return False
+                key = group,index
+                if key in used_table:
+                    return False
+                used_table.add(key)
+                tiles.append(groups[group][index])
+            else:
+                return False
+        group = ordered_group(tiles)
+        if group is None:
+            return False
+        formed.append(group)
+    if not used_cards:
+        return False
+    if opened:
+        if len(used_table) != sum(map(len,groups)):
+            return False
+    else:
+        if sum(tile_points(group) for group in formed) < 24:
+            return False
+        formed = groups+formed
+    commit_groups(state,side,formed,used_cards)
+    return True
 
 
 def number_meld(state, side, data):
@@ -155,10 +263,12 @@ def number_meld(state, side, data):
         draw(state, side)
         playing = active_sides(state)
         if state['passes'] >= len(playing):
-            scores = {player:sum(tile[1] for tile in state['hands'][player]) for player in playing}
+            scores = {player:tile_points(state['hands'][player],star=12) for player in playing}
             best = [player for player, score in scores.items() if score == min(scores.values())]
             state['result'] = dict(winner=best[0] if len(best) == 1 else None, reason='tiles')
         return True
+    if data.get('play') == 'layout':
+        return rearrange_numbers(state,side,data.get('layout'))
     indexes, target = data.get('cards'), data.get('group')
     if (data.get('play') != 'meld' or not isinstance(indexes, list) or not 1 <= len(indexes) <= 12
             or any(type(index) is not int or not 0 <= index < len(hand) for index in indexes)
@@ -171,16 +281,13 @@ def number_meld(state, side, data):
             return False
         tiles = groups[target] + tiles
     combination = ordered_group(tiles)
-    if combination is None or (not state['opened'][side] and sum(tile[1] for tile in tiles) < 24):
+    if combination is None or (not state['opened'][side] and tile_points(tiles) < 24):
         return False
     if target is None:
         groups.append(combination)
     else:
         groups[target] = combination
-    for index in sorted(indexes, reverse=True):
-        hand.pop(index)
-    state['opened'][side] = True
-    state['passes'] = 0
+    commit_groups(state,side,groups,indexes)
     return True
 
 
@@ -223,8 +330,11 @@ def for_viewer(state, side):
     public = dict(turn=state['turn'], result=state['result'], colors=colors, out=out,
                   variant=state['variant'], scoring=False)
     if state['variant'] == 'route-race':
+        size = state.get('boardSize',LEGACY_ROUTE_SIZE)
+        walls = {tuple(wall) for wall in state['walls']}
         return (public | {key: state[key] for key in ('pawns', 'walls', 'barriers')}
-                | dict(steps=race_steps(state['pawns'],state['turn'],{tuple(wall) for wall in state['walls']},out)))
+                | dict(boardSize=size,fences=state.get('fences',[]),
+                       steps=race_steps(state['pawns'],state['turn'],walls,out,size)))
     public.update(counts=[len(hand) for hand in state['hands']], remaining=len(state['deck']),
                   hand=[] if side is None else state['hands'][side])
     if state['variant'] == 'color-rush':

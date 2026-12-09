@@ -34,6 +34,9 @@ function barrierKey(first, second) {
 
 export function createVariantView(root, play) {
   let tiles = new Set(), group = null, wild = null, wallMode = false;
+  let wallDirection = 'horizontal';
+  let tray = [], arrange = false, selectedSlot = null, draggedSlot = null;
+  let draft = null, selectedTile = null;
   let state, side, active, match, lastFrame, renderKey;
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   function reset() {
@@ -43,6 +46,11 @@ export function createVariantView(root, play) {
   }
   function clear() {
     reset();
+    wallDirection = 'horizontal';
+    tray = [];
+    arrange = false;
+    selectedSlot = draggedSlot = null;
+    clearDraft();
     lastFrame = renderKey = null;
   }
   function handArea(arena, items) {
@@ -53,6 +61,205 @@ export function createVariantView(root, play) {
     hand.dataset.hand = side;
     hand.append(...items);
     arena.append(hand);
+  }
+  function reconcileTray(previous, player) {
+    const keepLayout = previous?.round === match.round && previous.player === player;
+    if (!keepLayout) {
+      tray = [];
+      arrange = false;
+      selectedSlot = draggedSlot = null;
+    }
+    const key = card => card.join(':');
+    const available = new Map();
+    for (const [index, card] of state.hand.entries()) {
+      const id = key(card);
+      if (!available.has(id)) available.set(id,[]);
+      available.get(id).push(index);
+    }
+    tray = tray.map(index => index === null ? null : available.get(key(previous.position.hand[index]))?.shift() ?? null);
+    const remaining = [...available.values()].flat().sort((a,b) => a-b);
+    const missing = Math.max(0,24-tray.length,state.hand.length+6-tray.length);
+    tray.push(...Array(missing).fill(null));
+    for (const index of remaining) tray[tray.indexOf(null)] = index;
+    if (selectedSlot !== null && tray[selectedSlot] === null) selectedSlot = null;
+  }
+  function moveTile(from, to) {
+    if (tray[from] == null) return;
+    [tray[from],tray[to]] = [tray[to],tray[from]];
+    selectedSlot = draggedSlot = null;
+    draw(`rack-${to}`);
+  }
+  function sortTray(byColor) {
+    const pigments = Object.keys(colors);
+    const order = index => {
+      const [color,number] = state.hand[index];
+      return color === null ? 100 : byColor ? pigments.indexOf(color)*20+number : number*4+pigments.indexOf(color);
+    };
+    const occupied = tray.filter(index => index !== null).sort((a,b) => order(a)-order(b));
+    tray = [...occupied,...Array(tray.length-occupied.length).fill(null)];
+    selectedSlot = null;
+    draw();
+  }
+  function clearDraft() {
+    draft = selectedTile = null;
+  }
+  function tileKey(ref) {
+    return ref.source === 'hand' ? 'hand-'+ref.index : 'table-'+ref.group+'-'+ref.index;
+  }
+  function beginDraft() {
+    const existing = state.opened[side] ? state.groups.map((cards,group) =>
+      cards.map((_,index) => ({source:'table',group,index}))) : [];
+    draft = {groups:existing.length ? existing : [[]],temporary:[]};
+    selectedTile = null;
+    arrange = false;
+    selectedSlot = null;
+    draw();
+  }
+  function chooseDraftTile(ref) {
+    selectedTile = selectedTile && tileKey(selectedTile) === tileKey(ref) ? null : ref;
+    draw();
+  }
+  function moveDraftTile(target) {
+    if (!selectedTile) return;
+    const ref = selectedTile;
+    for (const zone of [...draft.groups,draft.temporary]) {
+      const index = zone.findIndex(tile => tileKey(tile) === tileKey(ref));
+      if (index >= 0) { zone.splice(index,1); break; }
+    }
+    if (target) target.push(ref);
+    selectedTile = null;
+    draw();
+  }
+  function draftZone(label, contents, className, key) {
+    const zone = element('section','meld-zone'+className);
+    const heading = element('div','meld-zone-heading');
+    const put = button('여기에 놓기',() => moveDraftTile(contents),!selectedTile);
+    put.dataset.choice = 'place-'+key;
+    heading.append(element('strong','',label),put);
+    const cards = element('div','meld-zone-tiles');
+    for (const ref of contents) {
+      const card = ref.source === 'hand' ? state.hand[ref.index] : state.groups[ref.group][ref.index];
+      const node = token(card,() => chooseDraftTile(ref));
+      node.dataset.choice = tileKey(ref);
+      node.setAttribute('aria-pressed',String(selectedTile !== null && tileKey(selectedTile) === tileKey(ref)));
+      cards.append(node);
+    }
+    if (!contents.length) cards.append(element('span','game-hint','빈 공간'));
+    zone.append(heading,cards);
+    return zone;
+  }
+  function renderEditor(arena) {
+    const panel = element('section','meld-editor');
+    const opened = state.opened[side];
+    panel.append(element('h3','',opened ? '테이블 편집' : '첫 등록'));
+    panel.append(element('p','game-hint',opened
+      ? '타일을 고른 뒤 조합이나 임시 공간의 ‘여기에 놓기’를 누르세요. 확정하기 전에 모든 타일을 조합에 넣어야 합니다.'
+      : '손패로 하나 이상의 새 조합을 만드세요. 첫 등록은 숫자 합계 24점 이상입니다.'));
+    const zones = element('div','meld-zones');
+    for (const [index, contents] of draft.groups.entries()) {
+      const zone = draftZone(`조합 ${index+1}`,contents,'',index);
+      zones.append(zone);
+    }
+    panel.append(zones,draftZone('임시 공간',draft.temporary,' meld-temporary','temporary'));
+    const controls = element('div','game-actions meld-editor-tools');
+    const layout = draft.groups.filter(tiles => tiles.length);
+    const hasHandTile = layout.some(group => group.some(ref => ref.source === 'hand'));
+    const invalid = !hasHandTile || draft.temporary.length || layout.some(group => group.length < 3);
+    controls.append(
+      button('새 조합',() => { draft.groups.push([]); draw(); },draft.groups.length >= 32),
+      button('손패로 돌리기',() => moveDraftTile(null),selectedTile?.source !== 'hand'),
+      button('되돌리기',beginDraft),
+      button('취소',() => { clearDraft(); draw(); }),
+      button('조합 확정',() => play({play:'layout',layout}),Boolean(invalid),'game-button primary')
+    );
+    panel.append(controls);
+    arena.append(panel);
+  }
+  function renderTray(arena) {
+    const label = `내 타일 · ${state.hand.length}개`;
+    const header = element('div','tile-tray-header');
+    header.append(element('p','variant-hand-label',label));
+    const controls = element('div','tile-tray-controls');
+    const toggle = button(arrange ? '배치 완료' : '배치 바꾸기',() => {
+      arrange = !arrange;
+      selectedSlot = null;
+      draw();
+    },!state.hand.length,arrange ? 'game-button primary' : 'game-button');
+    toggle.dataset.choice = 'rack-edit';
+    toggle.setAttribute('aria-pressed',String(arrange));
+    controls.append(toggle);
+    for (const [sorting,label] of [[false,'숫자순'],[true,'색상순']]) {
+      const sorter = button(label,() => sortTray(sorting),state.hand.length < 2);
+      sorter.dataset.choice = sorting ? 'rack-sort-color' : 'rack-sort-number';
+      controls.append(sorter);
+    }
+    if (!draft) header.append(controls);
+    arena.append(header);
+    if (arrange) {
+      const tip = selectedSlot === null ? '옮길 타일을 고르거나 끌어 놓으세요.' : '빈칸이나 자리를 바꿀 타일을 선택하세요.';
+      arena.append(element('p','game-hint tray-tip',tip));
+    }
+    const rack = element('div','tile-tray'+(arrange ? ' arranging' : ''));
+    rack.dataset.hand = side;
+    rack.setAttribute('aria-label','개인 타일 받침대');
+    const staged = new Set(draft ? [...draft.groups.flat(),...draft.temporary]
+      .filter(ref => ref.source === 'hand').map(ref => ref.index) : []);
+    for (const [slot,index] of tray.entries()) {
+      const cell = element('div','tile-slot');
+      cell.dataset.slot = slot;
+      cell.addEventListener('dragover',event => {
+        if (draggedSlot === null) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        cell.classList.add('tile-drop-target');
+      });
+      cell.addEventListener('dragleave',() => cell.classList.remove('tile-drop-target'));
+      cell.addEventListener('drop',event => {
+        if (draggedSlot === null) return;
+        event.preventDefault();
+        moveTile(draggedSlot,slot);
+      });
+      if (staged.has(index)) cell.classList.add('staged-slot');
+      else if (index === null) {
+        if (arrange) {
+          const empty = button('',() => { if (selectedSlot !== null) moveTile(selectedSlot,slot); },
+            selectedSlot === null,'tile-empty');
+          empty.dataset.choice = 'rack-'+slot;
+          empty.setAttribute('aria-label',`받침대 ${slot+1}번 빈칸`);
+          cell.append(empty);
+        }
+      } else {
+        const node = token(state.hand[index],() => {
+          if (draft) { chooseDraftTile({source:'hand',index}); return; }
+          if (arrange) {
+            if (selectedSlot !== null && selectedSlot !== slot) { moveTile(selectedSlot,slot); return; }
+            selectedSlot = selectedSlot === slot ? null : slot;
+          } else if (!active) return;
+          else if (tiles.has(index)) tiles.delete(index);
+          else tiles.add(index);
+          draw();
+        });
+        node.dataset.choice = 'rack-'+slot;
+        node.dataset.tileIndex = index;
+        node.draggable = !draft;
+        const selected = draft ? selectedTile?.source === 'hand' && selectedTile.index === index
+          : arrange ? selectedSlot === slot : tiles.has(index);
+        node.setAttribute('aria-pressed',String(selected));
+        if (!active && !arrange) node.setAttribute('aria-disabled','true');
+        node.addEventListener('dragstart',event => {
+          draggedSlot = slot;
+          event.dataTransfer.setData('text/plain',String(slot));
+          event.dataTransfer.effectAllowed = 'move';
+        });
+        node.addEventListener('dragend',() => {
+          draggedSlot = null;
+          rack.querySelector('.tile-drop-target')?.classList.remove('tile-drop-target');
+        });
+        cell.append(node);
+      }
+      rack.append(cell);
+    }
+    arena.append(rack);
   }
   function drawButton(actionText, countText) {
     const deck = button('',() => play({play:'draw'}),!active,'variant-deck');
@@ -124,26 +331,26 @@ export function createVariantView(root, play) {
       node.append(...cards.map(card => token(card)));
       table.append(node);
     }
-    center.append(drawButton(state.remaining ? '타일 뽑기' : '한 차례 쉬기',`${state.remaining}개`),table);
-    arena.append(center);
-    handArea(arena,state.hand.map((card,index) => {
-      const node = token(card,() => {
-        if (tiles.has(index)) tiles.delete(index);
-        else tiles.add(index);
-        draw();
-      },!active);
-      node.dataset.choice = 'tile-'+index;
-      node.setAttribute('aria-pressed',String(tiles.has(index)));
-      return node;
-    }));
+    if (!draft || !state.opened[side]) {
+      if (!draft) center.append(drawButton(state.remaining ? '타일 뽑기' : '한 차례 쉬기',`${state.remaining}개`));
+      else center.classList.add('meld-center-locked');
+      center.append(table);
+      arena.append(center);
+    }
     if (side === null) return;
+    if (draft) renderEditor(arena);
+    renderTray(arena);
+    if (draft) return;
     const tools = element('div','game-actions');
     const submit = button(group === null ? '새 조합 내기' : '선택한 조합에 붙이기',
       () => play({play:'meld',cards:[...tiles],group}),!active || tiles.size < (group === null ? 3 : 1),'game-button primary');
-    tools.append(submit,element('span','game-hint',`선택 ${tiles.size}개`));
+    tools.append(submit,button(state.opened[side] ? '테이블 편집' : '여러 조합 등록',beginDraft,!active),
+      element('span','game-hint',`선택 ${tiles.size}개`));
     arena.append(tools);
   }
   function renderRace(arena) {
+    const size = state.boardSize ?? 7;
+    const wideWall = size === 9;
     const barrierCounts = state.barriers.map((count,index) => `${racers[index]} ${count}개`).join(' · ');
     const toolbar = element('div','race-toolbar');
     toolbar.append(element('p','game-hint','남은 장벽 · '+barrierCounts));
@@ -156,24 +363,59 @@ export function createVariantView(root, play) {
       toolbar.append(tools);
     }
     arena.append(toolbar);
-    const grid = element('div','route-grid');
-    grid.setAttribute('aria-label','쿼리도 7×7 게임판');
+    if (wideWall && wallMode && active) {
+      const orientation = element('div','race-orientation');
+      orientation.setAttribute('aria-label','두 칸 장벽 방향');
+      for (const [direction,label] of [['horizontal','가로'],['vertical','세로']]) {
+        const choice = button(label,() => { wallDirection = direction; draw(); },
+          false,wallDirection === direction ? 'game-button primary' : 'game-button');
+        choice.dataset.choice = 'wall-'+direction;
+        choice.setAttribute('aria-pressed',String(wallDirection === direction));
+        orientation.append(choice);
+      }
+      orientation.append(element('span','game-hint','장벽이 시작할 칸 사이를 누르세요.'));
+      arena.append(orientation);
+    }
+    const grid = element('div',`route-grid route-size-${size}`);
+    grid.setAttribute('aria-label',`쿼리도 ${size}×${size} 게임판`);
     const walls = new Set(state.walls.map(pair => pair.join(',')));
-    function wall(cell, target, description) {
-      const blocked = walls.has(barrierKey(cell,target));
-      const node = button('',() => play({play:'wall',from:cell,to:target}),
-        blocked || !active || !wallMode,'route-edge'+(blocked ? ' blocked' : ''));
-      node.setAttribute('aria-label',description+(blocked ? ' · 장벽 있음' : ' · 장벽 놓기'));
+    const fences = new Set((state.fences ?? []).map(([row,column]) => row+','+column));
+    const segments = new Map(), joints = new Map();
+    function wall(cell, target, row, column, direction, description) {
+      const first = barrierKey(cell,target);
+      const blocked = walls.has(first);
+      const span = direction === 'horizontal' ? 1 : size;
+      const second = barrierKey(cell+span,target+span);
+      const joint = row+','+column;
+      const fits = !wideWall || (row < size-1 && column < size-1 && direction === wallDirection
+        && !fences.has(joint) && !walls.has(second));
+      const available = !blocked && active && wallMode && fits;
+      const css = 'route-edge '+direction+(blocked ? ' blocked' : '');
+      const move = wideWall ? {play:'wall',row,column,direction} : {play:'wall',from:cell,to:target};
+      const node = available ? button('',() => play(move),false,css) : element('span',css);
+      segments.set(first,node);
+      if (available) {
+        node.setAttribute('aria-label',description+(wideWall ? '에서 '+(direction === 'horizontal' ? '가로' : '세로')+' 두 칸 장벽 놓기' : ' · 장벽 놓기'));
+        if (wideWall) {
+          const mark = visible => {
+            for (const part of [node,segments.get(second),joints.get(joint)]) part?.classList.toggle('wall-preview',visible);
+          };
+          node.addEventListener('pointerenter',() => mark(true));
+          node.addEventListener('pointerleave',() => mark(node === document.activeElement));
+          node.addEventListener('focus',() => mark(true));
+          node.addEventListener('blur',() => mark(node.matches(':hover')));
+        }
+      }
       return node;
     }
-    for (let row = 0; row < 7; row++) {
-      for (let column = 0; column < 7; column++) {
-        const cell = row*7+column;
+    for (let row = 0; row < size; row++) {
+      for (let column = 0; column < size; column++) {
+        const cell = row*size+column;
         const owner = state.pawns.findIndex((pawn,player) => pawn === cell && !state.out.includes(player));
         const goals = ['route-square'];
         if (row === 0) goals.push('goal-top');
-        if (row === 6) goals.push('goal-bottom');
-        if (column === 6 && state.pawns.length >= 3) goals.push('goal-right');
+        if (row === size-1) goals.push('goal-bottom');
+        if (column === size-1 && state.pawns.length >= 3) goals.push('goal-right');
         if (column === 0 && state.pawns.length >= 4) goals.push('goal-left');
         const square = button('',() => play({play:'step',to:cell}),!active || wallMode || !state.steps.includes(cell),
           goals.join(' '));
@@ -181,24 +423,28 @@ export function createVariantView(root, play) {
         square.setAttribute('aria-label',`${column+1}열 ${row+1}행`+(owner === -1 ? '' : ` ${racers[owner]} 말`));
         if (owner !== -1) square.append(element('span','route-pawn '+state.colors[owner],racers[owner][0]));
         grid.append(square);
-        if (column < 6) grid.append(wall(cell,cell+1,`${row+1}행의 ${column+1}·${column+2}열 사이`));
+        if (column < size-1) grid.append(wall(cell,cell+1,row,column,'vertical',`${row+1}행의 ${column+1}·${column+2}열 사이`));
       }
-      if (row === 6) continue;
-      for (let column = 0; column < 7; column++) {
-        const cell = row*7+column;
-        grid.append(wall(cell,cell+7,`${column+1}열의 ${row+1}·${row+2}행 사이`));
-        if (column < 6) grid.append(element('span',''));
+      if (row === size-1) continue;
+      for (let column = 0; column < size; column++) {
+        const cell = row*size+column;
+        grid.append(wall(cell,cell+size,row,column,'horizontal',`${column+1}열의 ${row+1}·${row+2}행 사이`));
+        if (column < size-1) {
+          const key = row+','+column;
+          const joint = element('span','route-joint'+(fences.has(key) ? ' blocked' : ''));
+          joints.set(key,joint);
+          grid.append(joint);
+        }
       }
     }
     arena.append(grid);
   }
-  function draw() {
-    const focused = document.activeElement?.dataset.choice;
+  function draw(focus = document.activeElement?.dataset.choice) {
     const arena = element('div','variant-arena '+(state.variant === 'route-race' ? 'race-arena' : 'card-arena '+state.variant));
     const view = {'color-rush':renderColor,'number-meld':renderNumbers,'route-race':renderRace}[state.variant];
     view(arena);
     root.replaceChildren(arena);
-    if (focused) root.querySelector(`[data-choice="${focused}"]`)?.focus({preventScroll:true});
+    if (focus) root.querySelector(`[data-choice="${focus}"]`)?.focus({preventScroll:true});
   }
   function animateFrom(piece, source, delay = 0, rotation = -12) {
     if (!piece || !source || typeof piece.animate !== 'function') return;
@@ -231,7 +477,10 @@ export function createVariantView(root, play) {
       if (!hand) continue;
       const difference = count-(before?.counts[player] ?? 0);
       if (difference > 0) {
-        const arriving = [...hand.querySelectorAll('.game-token,.card-back')].slice(-Math.min(difference,7));
+        const pieces = [...hand.querySelectorAll('.game-token,.card-back')];
+        const arriving = (state.variant === 'number-meld' && player === side
+          ? pieces.filter(piece => Number(piece.dataset.tileIndex) >= (before?.hand.length ?? 0)) : pieces)
+          .slice(-Math.min(difference,7));
         arriving.forEach((piece,index) => animateFrom(piece,deck,index*28));
       }
       if (difference < 0 && before) {
@@ -253,8 +502,15 @@ export function createVariantView(root, play) {
       match = context;
       side = context.player;
       active = context.active;
+      draggedSlot = null;
+      if (position.variant === 'number-meld' && side !== null) {
+        reconcileTray(previous,side);
+        if (draft && (!active || previous?.round !== context.round || previous.player !== side
+            || JSON.stringify(previous.position.groups) !== JSON.stringify(position.groups)
+            || JSON.stringify(previous.position.hand) !== JSON.stringify(position.hand))) clearDraft();
+      } else clearDraft();
       renderKey = key;
-      lastFrame = {round:context.round,ready:context.ready,position};
+      lastFrame = {round:context.round,ready:context.ready,position,player:side};
       draw();
       playMotion(previous);
     }

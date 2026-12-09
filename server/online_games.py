@@ -95,6 +95,7 @@ MAX_MEMBERS = 8
 MAX_HISTORY = 1500
 MODES = {'gomoku': (15,), 'go': (9, 13, 19), 'chess': (8,), 'janggi': (9,)}
 MODES.update({mode:(size,) for mode, size in room_variants.VARIANTS.items()})
+MODES['route-race'] = (room_variants.LEGACY_ROUTE_SIZE, room_variants.ROUTE_SIZE)
 MAX_PLAYERS = {'gomoku':3, **dict.fromkeys(room_variants.VARIANTS,4)}
 
 
@@ -269,7 +270,7 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
              ORDER BY seen DESC, tab=? DESC LIMIT -1 OFFSET 8)''', (code, identity, code, identity, tab))
 
     def fresh_position(mode, size, capacity):
-        return (room_variants.start(mode,capacity) if mode in room_variants.VARIANTS
+        return (room_variants.start(mode,capacity,size) if mode in room_variants.VARIANTS
                 else evaluate(app,mode,size,[],capacity=capacity))
 
     def sync(code, cursor):
@@ -651,6 +652,10 @@ def register_online_games(app, db, fail, payload, rate_limit, secure):
                 history.append(event | {'side':side})
         elif variant:
             if not room_variants.apply(position, side, data):
+                if row['mode'] == 'route-race' and data.get('play') == 'wall':
+                    return fail('장벽을 겹치거나 교차해 놓을 수 없고, 모든 참가자의 도착 경로가 남아야 합니다.',422)
+                if row['mode'] == 'number-meld' and data.get('play') == 'layout':
+                    return fail('테이블 타일을 모두 유효한 조합에 넣고 손패를 하나 이상 내려놓아 주세요. 첫 등록은 24점 이상이어야 합니다.',422)
                 return fail('지금은 이 선택을 할 수 없습니다. 차례와 게임 규칙을 확인해 주세요.', 422)
         else:
             if kind == 'approveScore':

@@ -1,9 +1,9 @@
-import {createVariantView} from './game-variants.js?v=5';
+import {createVariantView} from './game-variants.js?v=6';
 
 const byId = id => document.getElementById(id);
 const modeNames = {gomoku:'오목', go:'바둑', chess:'체스', janggi:'장기',
   'color-rush':'우노', 'route-race':'쿼리도', 'number-meld':'루미큐브'};
-const sizes = {gomoku:15, chess:8, janggi:9, 'color-rush':0, 'route-race':7, 'number-meld':0};
+const sizes = {gomoku:15, chess:8, janggi:9, 'color-rush':0, 'route-race':9, 'number-meld':0};
 const colorNames = {black:'흑', white:'백', coral:'적', w:'백', b:'흑', cho:'초', han:'한',
   'jade-side':'비취', 'coral-side':'산호', 'gold-side':'금색', 'indigo-side':'남색'};
 const chessNames = {k:'킹', q:'퀸', r:'룩', b:'비숍', n:'나이트', p:'폰'};
@@ -17,8 +17,8 @@ const hints = {
   chess:'말을 고르면 이동할 수 있는 칸이 표시됩니다.',
   janggi:'초가 먼저 둡니다. 기본 이동·장군·외통을 적용합니다. 연속 두 번 쉬면 무승부입니다.',
   'color-rush':'색이나 숫자가 같은 카드를 내세요. 별 카드는 새 색을 고르고, +2는 다음 차례 참가자가 두 장을 뽑습니다. 먼저 손패를 비우면 승리합니다.',
-  'route-race':'말을 움직이거나 칸 사이에 장벽을 놓으세요. 모두의 도착 경로를 남겨야 합니다. 자기 말과 같은 색의 반대편 가장자리에 먼저 도착하면 승리합니다.',
-  'number-meld':'같은 숫자에 서로 다른 색, 또는 같은 색에 연속된 숫자 3개 이상을 내세요. 첫 조합은 24점 이상입니다. 이후 기존 조합에 타일도 붙일 수 있습니다.'
+  'route-race':'말을 움직이거나 장벽으로 통로 두 칸을 막으세요. 모든 참가자에게 도착 경로가 하나 이상 남아야 합니다. 반대편 가장자리에 먼저 도착하면 승리합니다.',
+  'number-meld':'같은 숫자에 서로 다른 색, 또는 같은 색에 연속된 숫자 3개 이상을 내세요. 첫 등록은 24점 이상입니다. 별 타일은 같은 색 연속 조합 끝의 한 칸을 대신합니다.'
 };
 const controls = Object.fromEntries(['game-start','take-seat','watch-match','game-pass','game-score','game-resume',
   'game-resign','game-rematch'].map(id => [id,byId(id)]));
@@ -668,7 +668,9 @@ function renderRoom() {
     else renderBoard();
   }
   renderControls();
-  byId('game-hint').textContent = hints[room.mode];
+  byId('game-hint').textContent = room.mode === 'route-race' && room.size === 7
+    ? '말을 움직이거나 칸 사이에 장벽을 놓으세요. 반대편 가장자리에 먼저 도착하면 승리합니다.'
+    : hints[room.mode];
   byId('score-card').hidden = !position.estimate;
   if (position.estimate) {
     const {black,white} = position.estimate.points;
