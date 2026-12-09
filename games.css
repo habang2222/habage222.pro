@@ -189,7 +189,7 @@
   border-radius: 10px;
   text-align: center;
 }
-.variant-deck strong { font-size: clamp(12px,1.6vw,15px); }
+.variant-deck strong { font-size: clamp(12px,1.6vw,15px); word-break: keep-all; }
 .variant-deck small { color: #b9dccd; font-size: 11px; }
 .variant-deck:not(:disabled):hover { border-color: #ddffc9; filter: brightness(1.21); }
 .game-token {
@@ -250,11 +250,11 @@
 .meld-zone .game-token::before { inset: 3px; }
 .meld-temporary { margin-top: 8px; border-style: dashed; background: #182f29; }
 .meld-editor .meld-editor-tools { margin-top: 10px; }
-.tile-tray-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-top: 14px; }
+.tile-tray-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; max-width: 950px; margin: 14px auto 0; }
 .tile-tray-header .variant-hand-label { margin: 0; }
 .tile-tray-controls { display: flex; flex-wrap: wrap; gap: 5px; }
 .tile-tray-controls .game-button { min-height: 34px; padding: 4px 9px; font-size: 13px; }
-.tray-tip { margin: 5px 0 0; }
+.tray-tip { max-width: 950px; margin: 5px auto 0; }
 .tile-tray {
   display: grid;
   grid-template-columns: repeat(12,minmax(0,1fr));
