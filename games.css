@@ -75,7 +75,16 @@
 .match-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(200px,280px); gap: 15px; align-items: start; }
 .play-card { padding: clamp(9px,2.4vw,23px); }
 .match-status { margin: 0 auto 14px; max-width: 620px; }
-.match-status p { margin: 0; font-size: 17px; font-weight: 750; }
+.turn-status { display: flex; align-items: center; gap: 9px; min-height: 36px; padding: 3px 11px; border: 1px solid #50756e; border-radius: 9px; background: #132e2c; color: #d6eee2; }
+.turn-status p { margin: 0; font-size: 16px; font-weight: 750; }
+.turn-marker { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: #91ada3; }
+.my-turn .turn-status { border-color: #d0fa93; background: #c6f788; color: #18341d; animation: turn-arrived 540ms ease-out; }
+.my-turn .turn-status p { font-size: 18px; font-weight: 850; }
+.my-turn .turn-marker { background: #206139; box-shadow: 0 0 0 3px #20613933; }
+@keyframes turn-arrived {
+  from { box-shadow: 0 0 0 6px #d2ff8f75; }
+  to { box-shadow: 0 0 0 0 #d2ff8f00; }
+}
 .game-badge { border: 1px solid #4e7771; color: #b7f1dc; border-radius: 22px; padding: 2px 10px; font-size: 13px; }
 .match-sidebar { display: grid; gap: 12px; }
 .match-sidebar .game-card { padding: 16px; }
@@ -230,7 +239,10 @@
   background: linear-gradient(165deg,#fffdf5,#eee6d2);
   border-color: #cebea0;
   box-shadow: 0 3px 0 #b1a081,0 5px 7px #0c241f88;
+  user-select: none;
 }
+.number-meld .game-token[draggable="true"] { cursor: grab; }
+.number-meld .game-token[draggable="true"]:active { cursor: grabbing; }
 .number-meld .game-token::before { border-color: #b6a48c7d; }
 .number-meld .game-token.coral { --tile-ink:#c90b27; }
 .number-meld .game-token.gold { --tile-ink:#9c4b00; }
@@ -318,8 +330,14 @@
 .rack-count,.empty-rack { color: #bedbce; font-size: 12px; }
 .meld-center { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 14px; flex: 1; }
 .variant-table.meld-table { min-height: 128px; flex-wrap: wrap; align-items: start; align-content: start; justify-content: start; gap: 8px; }
+.meld-drop-new { flex: 1 0 100%; min-height: 82px; padding: 9px 12px; display: grid; place-content: center; gap: 3px; text-align: center; border: 2px dashed #aade91; border-radius: 12px; color: #e8ffcc; background: #12392e; }
+.meld-drop-new strong { font-size: 16px; }
+.meld-drop-new small { color: #c4e1cd; font-size: 13px; }
+.meld-drop-new:disabled { color: #b1c3bb; border-color: #617a70; background: #18332e; cursor: default; }
+.meld-drop-new:not(:disabled):hover { background: #224d3c; }
 .meld-group { display: flex; flex-wrap: wrap; gap: 3px; padding: 6px; border: 1px solid #58917f; border-radius: 9px; background: #183b35; }
 .meld-group .game-token { width: clamp(29px,3.9vw,48px); height: clamp(40px,5.3vw,65px); font-size: clamp(15px,2.6vw,25px); }
+.number-meld :is(.meld-drop-new,.meld-group,.meld-zone).tile-drop-target { border-color: #d0fa93; background: #2f5235; box-shadow: 0 0 0 2px #d0fa9366; }
 .race-arena { padding-block: clamp(9px,1.6vh,18px); }
 .race-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; }
 .race-toolbar .game-hint,.race-toolbar .game-actions { margin: 0; }
@@ -366,9 +384,10 @@ button.route-edge:focus-visible { outline: 2px solid #e1ff92; outline-offset: -1
 @media (max-width: 480px) {
   .games-title { align-items: start; flex-direction: column; gap: 6px; }
   .game-button { padding: 6px 9px; }
-  .match-status p { font-size: 15px; }
+  .turn-status p { font-size: 15px; }
   .tile-tray { grid-template-columns: repeat(6,minmax(0,1fr)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .game-token:is(button) { transition: none; }
+  .my-turn .turn-status { animation: none; }
 }

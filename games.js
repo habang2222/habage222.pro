@@ -1,4 +1,4 @@
-import {createVariantView} from './game-variants.js?v=6';
+import {createVariantView} from './game-variants.js?v=7';
 
 const byId = id => document.getElementById(id);
 const modeNames = {gomoku:'오목', go:'바둑', chess:'체스', janggi:'장기',
@@ -23,6 +23,8 @@ const hints = {
 const controls = Object.fromEntries(['game-start','take-seat','watch-match','game-pass','game-score','game-resume',
   'game-resign','game-rematch'].map(id => [id,byId(id)]));
 const lobby = byId('game-lobby'), roomPanel = byId('game-room'), board = byId('game-board');
+const statusLine = byId('game-status');
+const pageTitle = document.title;
 const fullscreenButton = byId('match-fullscreen');
 const promotion = byId('chess-promotion'), resign = byId('confirm-resign');
 const banDialog = byId('confirm-ban');
@@ -116,6 +118,7 @@ function setRoom(code, asSpectator) {
   watch = asSpectator;
   selected = null;
   room = null;
+  document.title = pageTitle;
   banTarget = null;
   if (banDialog.open) banDialog.close();
   if (resign.open) resign.close();
@@ -601,6 +604,7 @@ function renderPlayers() {
 }
 function renderStatus() {
   const {position} = room, result = position.result;
+  const myTurn = canPlay() && !position.scoring && position.turn === room.side;
   let text;
   if (result) {
     text = result.winner === null ? '무승부' : playerName(result.winner)+' 승리';
@@ -615,11 +619,13 @@ function renderStatus() {
   }
   else if (position.scoring) text = '계가 중 · 죽은 돌을 표시하고 양쪽이 동의해 주세요.';
   else {
-    text = playerName(position.turn)+' 차례';
-    if (canPlay() && position.turn===room.side) text += ' · 내 차례';
+    text = myTurn ? '내 차례' : playerName(position.turn)+' 차례';
     if (position.checked) text += room.mode === 'chess' ? ' · 체크' : ' · 장군';
   }
-  byId('game-status').textContent = text;
+  if (statusLine.textContent !== text) statusLine.textContent = text;
+  statusLine.closest('.match-status').classList.toggle('my-turn',myTurn);
+  const title = myTurn ? '내 차례 · '+pageTitle : pageTitle;
+  if (document.title !== title) document.title = title;
   byId('game-role').textContent = room.seat !== null && room.flexible && room.side === null
     ? (room.ready ? '다음 판 대기 · 관전 중' : '참가 대기 중')
     : watch || room.side === null ? '관전'

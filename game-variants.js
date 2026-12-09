@@ -33,15 +33,16 @@ function barrierKey(first, second) {
 }
 
 export function createVariantView(root, play) {
-  let tiles = new Set(), group = null, wild = null, wallMode = false;
+  const tiles = new Set();
+  let wild = null, wallMode = false;
   let wallDirection = 'horizontal';
-  let tray = [], arrange = false, selectedSlot = null, draggedSlot = null;
+  let tray = [], arrange = false, selectedSlot = null, draggedTile = null;
   let draft = null, selectedTile = null;
   let state, side, active, match, lastFrame, renderKey;
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   function reset() {
     tiles.clear();
-    group = wild = null;
+    wild = null;
     wallMode = false;
   }
   function clear() {
@@ -49,7 +50,7 @@ export function createVariantView(root, play) {
     wallDirection = 'horizontal';
     tray = [];
     arrange = false;
-    selectedSlot = draggedSlot = null;
+    selectedSlot = draggedTile = null;
     clearDraft();
     lastFrame = renderKey = null;
   }
@@ -67,7 +68,7 @@ export function createVariantView(root, play) {
     if (!keepLayout) {
       tray = [];
       arrange = false;
-      selectedSlot = draggedSlot = null;
+      selectedSlot = draggedTile = null;
     }
     const key = card => card.join(':');
     const available = new Map();
@@ -86,7 +87,7 @@ export function createVariantView(root, play) {
   function moveTile(from, to) {
     if (tray[from] == null) return;
     [tray[from],tray[to]] = [tray[to],tray[from]];
-    selectedSlot = draggedSlot = null;
+    selectedSlot = draggedTile = null;
     draw(`rack-${to}`);
   }
   function sortTray(byColor) {
@@ -106,32 +107,84 @@ export function createVariantView(root, play) {
   function tileKey(ref) {
     return ref.source === 'hand' ? 'hand-'+ref.index : 'table-'+ref.group+'-'+ref.index;
   }
-  function beginDraft() {
+  function prepareDraft() {
     const existing = state.opened[side] ? state.groups.map((cards,group) =>
       cards.map((_,index) => ({source:'table',group,index}))) : [];
     draft = {groups:existing.length ? existing : [[]],temporary:[]};
     selectedTile = null;
     arrange = false;
     selectedSlot = null;
+    tiles.clear();
+  }
+  function beginDraft() {
+    prepareDraft();
     draw();
   }
   function chooseDraftTile(ref) {
     selectedTile = selectedTile && tileKey(selectedTile) === tileKey(ref) ? null : ref;
     draw();
   }
-  function moveDraftTile(target) {
-    if (!selectedTile) return;
-    const ref = selectedTile;
+  function placeDraftTile(ref, target) {
     for (const zone of [...draft.groups,draft.temporary]) {
       const index = zone.findIndex(tile => tileKey(tile) === tileKey(ref));
       if (index >= 0) { zone.splice(index,1); break; }
     }
     if (target) target.push(ref);
+  }
+  function moveDraftTile(target, ref = selectedTile) {
+    if (!ref) return;
+    placeDraftTile(ref,target);
     selectedTile = null;
     draw();
   }
+  function stageOnTable(refs, group = null) {
+    if (!active || arrange) return;
+    prepareDraft();
+    if (group === null && draft.groups.at(-1).length) draft.groups.push([]);
+    const target = group === null ? draft.groups.at(-1) : draft.groups[group];
+    for (const ref of refs) placeDraftTile(ref,target);
+    draw('meld-editor-title');
+  }
+  function handRefs() {
+    return [...tiles].map(index => ({source:'hand',index}));
+  }
+  function allowDrag(node, ref) {
+    node.draggable = true;
+    node.addEventListener('dragstart',event => {
+      draggedTile = ref;
+      event.dataTransfer.setData('text/plain',tileKey(ref));
+      event.dataTransfer.effectAllowed = 'move';
+    });
+    node.addEventListener('dragend',() => {
+      draggedTile = null;
+      root.querySelectorAll('.tile-drop-target').forEach(zone => zone.classList.remove('tile-drop-target'));
+    });
+  }
+  function allowDrop(node, receive, canDrop = () => true) {
+    node.addEventListener('dragover',event => {
+      if (!draggedTile || !canDrop(draggedTile)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      node.classList.add('tile-drop-target');
+    });
+    node.addEventListener('dragleave',event => {
+      if (!(event.relatedTarget instanceof window.Node) || !node.contains(event.relatedTarget)) {
+        node.classList.remove('tile-drop-target');
+      }
+    });
+    node.addEventListener('drop',event => {
+      if (!draggedTile || !canDrop(draggedTile)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const ref = draggedTile;
+      draggedTile = null;
+      node.classList.remove('tile-drop-target');
+      receive(ref);
+    });
+  }
   function draftZone(label, contents, className, key) {
     const zone = element('section','meld-zone'+className);
+    allowDrop(zone,ref => moveDraftTile(contents,ref));
     const heading = element('div','meld-zone-heading');
     const put = button('여기에 놓기',() => moveDraftTile(contents),!selectedTile);
     put.dataset.choice = 'place-'+key;
@@ -140,6 +193,7 @@ export function createVariantView(root, play) {
     for (const ref of contents) {
       const card = ref.source === 'hand' ? state.hand[ref.index] : state.groups[ref.group][ref.index];
       const node = token(card,() => chooseDraftTile(ref));
+      allowDrag(node,ref);
       node.dataset.choice = tileKey(ref);
       node.setAttribute('aria-pressed',String(selectedTile !== null && tileKey(selectedTile) === tileKey(ref)));
       cards.append(node);
@@ -151,9 +205,12 @@ export function createVariantView(root, play) {
   function renderEditor(arena) {
     const panel = element('section','meld-editor');
     const opened = state.opened[side];
-    panel.append(element('h3','',opened ? '테이블 편집' : '첫 등록'));
+    const title = element('h3','',opened ? '테이블 편집' : '첫 등록');
+    title.tabIndex = -1;
+    title.dataset.choice = 'meld-editor-title';
+    panel.append(title);
     panel.append(element('p','game-hint',opened
-      ? '타일을 고른 뒤 조합이나 임시 공간의 ‘여기에 놓기’를 누르세요. 확정하기 전에 모든 타일을 조합에 넣어야 합니다.'
+      ? '타일을 끌어 놓거나 선택 후 ‘여기에 놓기’를 누르세요. 모든 타일을 조합에 넣은 뒤 확정하세요.'
       : '손패로 하나 이상의 새 조합을 만드세요. 첫 등록은 숫자 합계 24점 이상입니다.'));
     const zones = element('div','meld-zones');
     for (const [index, contents] of draft.groups.entries()) {
@@ -207,18 +264,11 @@ export function createVariantView(root, play) {
     for (const [slot,index] of tray.entries()) {
       const cell = element('div','tile-slot');
       cell.dataset.slot = slot;
-      cell.addEventListener('dragover',event => {
-        if (draggedSlot === null) return;
-        event.preventDefault();
-        event.dataTransfer.dropEffect = 'move';
-        cell.classList.add('tile-drop-target');
-      });
-      cell.addEventListener('dragleave',() => cell.classList.remove('tile-drop-target'));
-      cell.addEventListener('drop',event => {
-        if (draggedSlot === null) return;
-        event.preventDefault();
-        moveTile(draggedSlot,slot);
-      });
+      allowDrop(cell,ref => {
+        if (draft) placeDraftTile(ref,null);
+        selectedTile = null;
+        moveTile(tray.indexOf(ref.index),slot);
+      },ref => ref.source === 'hand');
       if (staged.has(index)) cell.classList.add('staged-slot');
       else if (index === null) {
         if (arrange) {
@@ -241,20 +291,11 @@ export function createVariantView(root, play) {
         });
         node.dataset.choice = 'rack-'+slot;
         node.dataset.tileIndex = index;
-        node.draggable = !draft;
         const selected = draft ? selectedTile?.source === 'hand' && selectedTile.index === index
           : arrange ? selectedSlot === slot : tiles.has(index);
         node.setAttribute('aria-pressed',String(selected));
         if (!active && !arrange) node.setAttribute('aria-disabled','true');
-        node.addEventListener('dragstart',event => {
-          draggedSlot = slot;
-          event.dataTransfer.setData('text/plain',String(slot));
-          event.dataTransfer.effectAllowed = 'move';
-        });
-        node.addEventListener('dragend',() => {
-          draggedSlot = null;
-          rack.querySelector('.tile-drop-target')?.classList.remove('tile-drop-target');
-        });
+        allowDrag(node,{source:'hand',index});
         cell.append(node);
       }
       rack.append(cell);
@@ -319,16 +360,29 @@ export function createVariantView(root, play) {
     opponents(arena);
     const center = element('div','meld-center');
     const table = element('div','variant-table meld-table');
-    if (!state.groups.length) table.append(element('p','game-hint','아직 내려놓은 조합이 없습니다.'));
+    const mayPlace = active && !arrange && !draft;
+    const mayEdit = mayPlace && state.opened[side];
+    if (side !== null && !draft) {
+      const newGroup = button('',() => stageOnTable(handRefs()),!mayPlace,'meld-drop-new');
+      newGroup.append(element('strong','',tiles.size ? `선택한 타일 ${tiles.size}개 놓기` : '새 조합 놓기'));
+      if (mayPlace) {
+        newGroup.append(element('small','',tiles.size ? '눌러서 새 조합 만들기' : '타일을 끌어 오거나, 고른 뒤 여기를 누르세요.'));
+        allowDrop(newGroup,ref => stageOnTable([ref]));
+      }
+      table.append(newGroup);
+    } else if (!state.groups.length && !draft) {
+      table.append(element('p','game-hint','아직 내려놓은 조합이 없습니다.'));
+    }
     for (const [index, cards] of state.groups.entries()) {
-      const node = button('',() => {
-        group = group === index ? null : index;
-        draw();
-      },!active || !state.opened[side],'meld-group');
-      node.setAttribute('aria-label',index+1+'번 조합');
+      const node = button('',() => stageOnTable(handRefs(),index),!mayEdit,'meld-group');
+      node.setAttribute('aria-label',`${index+1}번 조합`+(mayEdit ? '에 타일 놓기' : ''));
       node.dataset.choice = 'group-'+index;
-      node.setAttribute('aria-pressed',String(group === index));
-      node.append(...cards.map(card => token(card)));
+      if (mayEdit) allowDrop(node,ref => stageOnTable([ref],index));
+      for (const [tileIndex, card] of cards.entries()) {
+        const piece = token(card);
+        if (mayEdit) allowDrag(piece,{source:'table',group:index,index:tileIndex});
+        node.append(piece);
+      }
       table.append(node);
     }
     if (!draft || !state.opened[side]) {
@@ -342,10 +396,9 @@ export function createVariantView(root, play) {
     renderTray(arena);
     if (draft) return;
     const tools = element('div','game-actions');
-    const submit = button(group === null ? '새 조합 내기' : '선택한 조합에 붙이기',
-      () => play({play:'meld',cards:[...tiles],group}),!active || tiles.size < (group === null ? 3 : 1),'game-button primary');
-    tools.append(submit,button(state.opened[side] ? '테이블 편집' : '여러 조합 등록',beginDraft,!active),
-      element('span','game-hint',`선택 ${tiles.size}개`));
+    if (state.opened[side]) {
+      tools.append(button('테이블 편집',beginDraft,!mayPlace));
+    }
     arena.append(tools);
   }
   function renderRace(arena) {
@@ -502,7 +555,7 @@ export function createVariantView(root, play) {
       match = context;
       side = context.player;
       active = context.active;
-      draggedSlot = null;
+      draggedTile = null;
       if (position.variant === 'number-meld' && side !== null) {
         reconcileTray(previous,side);
         if (draft && (!active || previous?.round !== context.round || previous.player !== side
