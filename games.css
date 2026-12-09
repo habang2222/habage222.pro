@@ -232,11 +232,11 @@
   box-shadow: 0 3px 0 #b1a081,0 5px 7px #0c241f88;
 }
 .number-meld .game-token::before { border-color: #b6a48c7d; }
-.number-meld .game-token.coral { --tile-ink:#a32b38; }
-.number-meld .game-token.gold { --tile-ink:#825012; }
-.number-meld .game-token.jade { --tile-ink:#12634e; }
-.number-meld .game-token.indigo { --tile-ink:#314a85; }
-.number-meld .game-token.wild { --tile-ink:#614580; text-shadow: none; }
+.number-meld .game-token.coral { --tile-ink:#c90b27; }
+.number-meld .game-token.gold { --tile-ink:#9c4b00; }
+.number-meld .game-token.jade { --tile-ink:#007449; }
+.number-meld .game-token.indigo { --tile-ink:#1545ce; }
+.number-meld .game-token.wild { --tile-ink:#7925ae; text-shadow: none; }
 .meld-center-locked { grid-template-columns: 1fr; min-height: 0; flex: none; }
 .meld-editor { padding: clamp(10px,1.6vw,20px); border: 1px solid #91b3a0; border-radius: 14px; background: #183831; }
 .meld-editor h3 { margin: 0; color: #f4f2e4; font-size: 19px; }
