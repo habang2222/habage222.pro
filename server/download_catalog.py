@@ -12,6 +12,12 @@ PROGRAMS = {
     'random-backspace': {'name': '랜덤 백스페이스', 'defaultFile': 'random-password-backspace-f64bdb1.zip', 'files': ['RandomBackspace-Setup.cmd', 'random-password-backspace-f64bdb1.zip']},
 }
 
+# Keep the public exception limited to these two pinned distribution files.
+PUBLIC_SITE_DOWNLOADS = frozenset({
+    'RandomBackspace-Setup.cmd',
+    'random-password-backspace-f64bdb1.zip',
+})
+
 
 def resolve_file(site_root, program, filename):
     if program not in PROGRAMS or filename not in PROGRAMS[program]['files']:
