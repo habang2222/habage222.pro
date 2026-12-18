@@ -9,7 +9,7 @@ from pathlib import Path
 
 from flask import abort, g, jsonify, request, send_file, redirect
 from rental_common import PLAN, PLANS, RESERVED, TERMINAL, TRANSITIONS, capacity_limit, validate_public_key
-from download_catalog import PROGRAMS, catalog, resolve_file
+from download_catalog import PROGRAMS, PUBLIC_SITE_DOWNLOADS, catalog, resolve_file
 
 PORTAL_SCHEMA = """
 CREATE TABLE IF NOT EXISTS api_keys (
@@ -193,15 +193,17 @@ def register_portal(app, db, fail, payload, text, require_user, rate_limit, admi
             return jsonify(program=next(row for row in catalog(app.config['SITE_ROOT']) if row['id'] == program))
         return details()
 
-    def download(program, filename, from_api=False):
+    def download(program, filename, from_api=False, guest=False):
         file = resolve_file(app.config['SITE_ROOT'], program, filename)
         if not file:
             abort(404)
-        user_id = g.api_user_id if from_api else g.user['id']
+        user_id = g.api_user_id if from_api else (None if guest else g.user['id'])
         key_id = g.api_key_id if from_api else None
         if not rate_limit('download', 60, 3600, key_id or user_id):
             return fail('다운로드는 시간당 60회까지 이용할 수 있습니다.', 429)
-        if request.method != 'HEAD':
+        # Guest requests remain rate-limited by the existing hashed address bucket.
+        # The member audit table requires a real account ID; do not invent one.
+        if request.method != 'HEAD' and user_id is not None:
             with db():
                 db().execute('INSERT INTO download_events(user_id,key_id,program,filename,source,created_at) VALUES(?,?,?,?,?,?)',
                              (user_id, key_id, program, filename, 'api' if from_api else 'site', now()))
@@ -228,6 +230,8 @@ def register_portal(app, db, fail, payload, text, require_user, rate_limit, admi
         if program is None:
             abort(404)
         if not g.user or not g.user['email_verified_at'] or not g.user['registration_completed_at']:
+            if program == 'random-backspace' and filename in PUBLIC_SITE_DOWNLOADS:
+                return download(program, filename, guest=True)
             return redirect('/api.html?download=' + program)
         return download(program, filename)
 
