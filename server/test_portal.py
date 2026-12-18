@@ -274,6 +274,54 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(anonymous.get('/downloads/manifest.json', base_url='https://test.example').status_code, 404)
         self.assertEqual(self.rows('SELECT count(*) FROM download_events')[0][0], 1)
 
+    def test_public_random_backspace_downloads_only(self):
+        from pathlib import Path
+        from download_catalog import PROGRAMS
+        site = Path(self.temp.name) / 'public-download-site'
+        (site / 'downloads').mkdir(parents=True)
+        public = {
+            'RandomBackspace-Setup.cmd': b'@echo off\r\nrem test fixture\r\n',
+            'random-password-backspace-f64bdb1.zip': b'PK\x03\x04test fixture',
+        }
+        for filename, content in public.items():
+            (site / 'downloads' / filename).write_bytes(content)
+        self.app = __import__('app').create_app({**self.config, 'SITE_ROOT': str(site)})
+        self.client = self.app.test_client()
+        anonymous = self.app.test_client()  # no login, session or API key
+        for filename, content in public.items():
+            path = '/downloads/' + filename
+            with anonymous.get(path, base_url='https://test.example') as response:
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data, content)
+                self.assertIn(filename, response.headers['Content-Disposition'])
+                self.assertEqual(response.headers['Cache-Control'], 'no-store')
+            with anonymous.head(path, base_url='https://test.example') as response:
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data, b'')
+        for program, metadata in PROGRAMS.items():
+            if program == 'random-backspace':
+                continue
+            for filename in metadata['files']:
+                self.assertEqual(anonymous.get('/downloads/' + filename, base_url='https://test.example').status_code, 302)
+        for filename in ('manifest.json', 'unknown.zip', 'random-password-backspace-other.zip'):
+            self.assertEqual(anonymous.get('/downloads/' + filename, base_url='https://test.example').status_code, 404)
+        self.assertEqual(anonymous.get('/api/v1/programs/random-backspace/download', base_url='https://test.example').status_code, 401)
+        self.assertEqual(self.rows('SELECT count(*) FROM download_events')[0][0], 0)
+        self.csrf = self.start(self.client)
+        owner = self.add_member()
+        with self.client.get('/downloads/RandomBackspace-Setup.cmd', base_url='https://test.example') as response:
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.rows('SELECT user_id,program,source FROM download_events'), [(owner, 'random-backspace', 'site')])
+        self.rows('UPDATE users SET email_verified_at=NULL WHERE id=?', (owner,))
+        with self.client.get('/downloads/RandomBackspace-Setup.cmd', base_url='https://test.example') as response:
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.rows('SELECT count(*) FROM download_events')[0][0], 1)
+        # Four anonymous requests and one unverified-account request already used the same address bucket.
+        for _ in range(55):
+            with anonymous.head('/downloads/RandomBackspace-Setup.cmd', base_url='https://test.example') as response:
+                self.assertEqual(response.status_code, 200)
+        self.assertEqual(anonymous.head('/downloads/RandomBackspace-Setup.cmd', base_url='https://test.example').status_code, 429)
+
     def test_request_needs_approval_then_worker_creates_and_lifecycle(self):
         owner = self.add_member()
         response = self.rental()
