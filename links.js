@@ -34,7 +34,7 @@ window.HABANG_LINKS = [
   {
     title: "랜덤 백스페이스",
     url: "random-backspace.html",
-    description: "비밀번호 입력창에서 Backspace를 누르면 1~3글자를 무작위로 지우는 Chrome 확장 프로그램입니다.",
+    description: "키 입력 추론 방어를 실험하는 Chrome 확장 프로그램입니다. 비밀번호 입력창의 Backspace가 1~3글자를 무작위로 지웁니다. 로그인 없이 다운로드할 수 있습니다.",
     tags: ["chrome", "크롬", "security", "보안", "비밀번호", "패스워드", "backspace", "백스페이스", "키보드", "무작위", "확장프로그램", "install", "설치도우미"],
     download: "downloads/RandomBackspace-Setup.cmd",
     downloadLabel: "Windows 설치 도우미 받기"
