@@ -8,6 +8,10 @@
   let lastFocus = null;
   let authBusy = false;
   let sessionRequest = null;
+  const publicDownloads = new Set([
+    '/downloads/RandomBackspace-Setup.cmd',
+    '/downloads/random-password-backspace-f64bdb1.zip',
+  ]);
   function resumeDownload() {
     if (!state.user?.verified || !state.user?.registrationComplete) return;
     const path = sessionStorage.getItem('habang:download');
@@ -18,7 +22,7 @@
     const anchor = event.target.closest('a[href]');
     if (!anchor) return;
     const url = new URL(anchor.href, location.href);
-    if (url.origin === location.origin && /^\/downloads\/[A-Za-z0-9_.-]+$/.test(url.pathname) && url.pathname !== '/downloads/manifest.json' && (!state.user?.verified || !state.user?.registrationComplete)) {
+    if (url.origin === location.origin && /^\/downloads\/[A-Za-z0-9_.-]+$/.test(url.pathname) && url.pathname !== '/downloads/manifest.json' && !publicDownloads.has(url.pathname) && (!state.user?.verified || !state.user?.registrationComplete)) {
       event.preventDefault(); sessionStorage.setItem('habang:download', url.pathname); showAuth(state.user ? 'register' : 'login');
     }
   });
