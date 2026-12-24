@@ -1,27 +1,24 @@
 param([string]$Helper, [string]$Scenario, [string]$TestRoot)
 $ErrorActionPreference = 'Stop'
 Import-Module Microsoft.PowerShell.Utility
-Import-Module Microsoft.PowerShell.Archive
+$archiveModule = Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Archive\Microsoft.PowerShell.Archive.psd1'
+Import-Module -Name $archiveModule
 $env:LOCALAPPDATA = Join-Path $TestRoot 'localappdata'
 $env:TEMP = Join-Path $TestRoot 'temp'
-New-Item -ItemType Directory -Path $env:LOCALAPPDATA,$env:TEMP -Force | Out-Null
+$env:ProgramFiles = Join-Path $TestRoot 'program-files'
+Set-Item -LiteralPath 'Env:ProgramFiles(x86)' -Value (Join-Path $TestRoot 'program-files-x86')
+New-Item -ItemType Directory -Path $env:LOCALAPPDATA,$env:TEMP,$env:ProgramFiles -Force | Out-Null
+if ($Scenario -ne 'missing-chrome') {
+  $chrome = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
+  New-Item -ItemType Directory -Path (Split-Path -Parent $chrome) -Force | Out-Null
+  New-Item -ItemType File -Path $chrome -Force | Out-Null
+}
 $global:taskScenario = $Scenario
 $global:taskLog = Join-Path $TestRoot 'calls.txt'
 function Write-Call([string]$Text) { Add-Content -LiteralPath $global:taskLog -Value $Text }
 function Invoke-WebRequest {
   param([switch]$UseBasicParsing, [string]$Uri, [string]$OutFile)
   throw 'A downloaded setup helper must not request a second protected download.'
-}
-function Test-Path {
-  [CmdletBinding(DefaultParameterSetName='Path')]
-  param(
-    [Parameter(Position=0,ParameterSetName='Path')][string[]]$Path,
-    [Parameter(ParameterSetName='LiteralPath')][string[]]$LiteralPath,
-    [Alias('Type')][string]$PathType,
-    [switch]$IsValid
-  )
-  if ($LiteralPath -and $LiteralPath[0] -like '*\Google\Chrome\Application\chrome.exe') { return ($global:taskScenario -ne 'missing-chrome') }
-  Microsoft.PowerShell.Management\Test-Path @PSBoundParameters
 }
 function Start-Process {
   param([string]$FilePath, [string[]]$ArgumentList)
